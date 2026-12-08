@@ -15,7 +15,7 @@ impl Repo {
     pub fn around(dir: &Path) -> Result<Repo, Box<dyn Error>> {
         Ok(Repo {
             root: PathBuf::from(git(dir, &["rev-parse", "--show-toplevel"])?),
-            remote: git(dir, &["remote", "get-url", "origin"])?,
+            remote: without_credentials(&git(dir, &["remote", "get-url", "origin"])?),
             branch: git(dir, &["branch", "--show-current"])?,
         })
     }
@@ -33,6 +33,19 @@ impl Repo {
             }
         };
         Some(inside.to_string_lossy().replace('\\', "/"))
+    }
+}
+
+/// A remote's URL may carry a user name and a password or token
+/// (`https://ada:token@host/...`). The server has no use for them.
+fn without_credentials(remote: &str) -> String {
+    let Some((scheme, rest)) = remote.split_once("://") else {
+        return remote.to_string();
+    };
+    let host_ends = rest.find('/').unwrap_or(rest.len());
+    match rest[..host_ends].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => remote.to_string(),
     }
 }
 
@@ -61,5 +74,22 @@ mod tests {
         let relative = repo.relative(cwd, Path::new("lib/money.ts"));
         assert_eq!(relative.as_deref(), Some("src/lib/money.ts"));
         assert_eq!(repo.relative(cwd, Path::new("/etc/hosts")), None);
+    }
+
+    #[test]
+    fn a_password_in_the_remote_is_not_passed_on() {
+        let plain = "https://github.com/acme/shop.git";
+        assert_eq!(without_credentials(plain), plain);
+        assert_eq!(
+            without_credentials("https://ada:ghp_secret@github.com/acme/shop.git"),
+            plain
+        );
+        assert_eq!(
+            without_credentials("ssh://git@github.com:22/acme/shop.git"),
+            "ssh://github.com:22/acme/shop.git"
+        );
+        for kept in ["git@github.com:acme/shop.git", "https://host/a@b/shop.git"] {
+            assert_eq!(without_credentials(kept), kept);
+        }
     }
 }

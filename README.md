@@ -148,7 +148,8 @@ buddies who
 ```
 
 The hook sends the server the repo's remote, the branch name and the paths of the
-files being touched. It never sends file contents or prompts.
+files being touched. It never sends file contents or prompts, and a password or
+token in the remote's URL is removed first.
 
 ## Teams
 
