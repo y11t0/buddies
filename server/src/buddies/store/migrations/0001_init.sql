@@ -42,7 +42,9 @@ create table team_repos (
 -- one place. A lesson is replaced by a newer row pointing at it, and the
 -- composite foreign key keeps the replacement in the same place. `cites` holds
 -- the lines of code a lesson depends on, as its author copied them: each
--- reader's client looks for them in the reader's own checkout.
+-- reader's client looks for them in the reader's own checkout. `triggers`
+-- holds text that brings a lesson to an agent whose command, or what the
+-- command printed, has it: that too is looked for on the reader's machine.
 create table records (
     id uuid primary key default uuidv7(),
     repo_id uuid references repos,
@@ -54,6 +56,7 @@ create table records (
     paths text[] not null,
     evidence text,
     cites jsonb not null default '[]',
+    triggers text[] not null default '{}',
     supersedes_id uuid,
     created_at timestamptz not null default now(),
     search tsvector not null,

@@ -36,6 +36,9 @@ class Team(BaseModel):
 Path = Annotated[Line, Field(min_length=1, max_length=200)]
 
 
+Trigger = Annotated[Line, Field(min_length=3, max_length=200)]
+
+
 class Cite(BaseModel):
     """Lines of code a lesson depends on. A reader whose checkout no longer has them is told so."""
 
@@ -52,6 +55,7 @@ class NewRecord(BaseModel):
     paths: list[Path] = Field(default=[], max_length=20)
     evidence: Line | None = Field(default=None, max_length=500)
     cites: list[Cite] = Field(default=[], max_length=3)
+    triggers: list[Trigger] = Field(default=[], max_length=3)
     supersedes: UUID | None = None
 
 

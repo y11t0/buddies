@@ -24,14 +24,15 @@ with repo as (
     on conflict (remote) do update set remote = excluded.remote
     returning id
 )
-insert into records (repo_id, team_id, author_id, kind, summary, detail, paths, evidence, cites, supersedes_id, search)
+insert into records
+    (repo_id, team_id, author_id, kind, summary, detail, paths, evidence, cites, triggers, supersedes_id, search)
 values ((select id from repo), %(team_id)s, %(author_id)s, %(kind)s, %(summary)s, %(detail)s, %(paths)s,
-        %(evidence)s, %(cites)s, %(supersedes)s, to_tsvector('english', %(text)s))
+        %(evidence)s, %(cites)s, %(triggers)s, %(supersedes)s, to_tsvector('english', %(text)s))
 returning id, created_at
 """
 
 _LESSONS = """
-select r.id, r.kind, r.summary, r.detail, r.paths, r.evidence, r.cites, r.supersedes_id as supersedes,
+select r.id, r.kind, r.summary, r.detail, r.paths, r.evidence, r.cites, r.triggers, r.supersedes_id as supersedes,
        case when r.repo_id is null then coalesce(t.name, %(everyone)s) end as team,
        m.name as author, r.created_at, r.confirmed_by, p.remote
 from live_records r
@@ -52,12 +53,14 @@ not exists (
 
 _FRESH = "r.vouched_at > now() - %(lasts)s"
 
-# A reader gets the repo's lessons together with those of their teams and of everyone.
+# The repo's lessons together with those of the reader's teams and of everyone.
+_IN_REACH = "(p.remote = %(remote)s or (r.repo_id is null and (r.team_id is null or t.name = any(%(teams)s))))"
+
 # The query terms are OR-ed, so a lesson matching more of them ranks higher.
 _SEARCH = f"""
 {_LESSONS}
 cross join (select replace(plainto_tsquery('english', %(query)s)::text, '&', '|')::tsquery as terms) q
-where (p.remote = %(remote)s or (r.repo_id is null and (r.team_id is null or t.name = any(%(teams)s))))
+where {_IN_REACH}
   and r.search @@ q.terms
   and {_FRESH}
   and {_CURRENT}
@@ -66,6 +69,18 @@ limit %(limit)s
 """
 
 _IN_REPO = f"{_LESSONS} where p.remote = %(remote)s and {_FRESH} and {_CURRENT} order by r.id desc"
+
+# What a reader's agent may be given when a command of its has a lesson's trigger:
+# as with files, only lessons another member confirmed, and the reader's own.
+_TRIGGERED = f"""
+{_LESSONS}
+where {_IN_REACH}
+  and cardinality(r.triggers) > 0
+  and (cardinality(r.confirmed_by) > 0 or r.author_id = %(reader_id)s)
+  and {_FRESH}
+  and {_CURRENT}
+order by r.id desc
+"""
 
 _ONE = f"{_LESSONS} where r.id = %(id)s"
 
@@ -113,7 +128,7 @@ async def remember(
     await limits.check(conn, author, "records")
 
     cited = [f"{cite.path} {cite.text}" for cite in new.cites]
-    text = searchable(" ".join([new.summary, new.detail, *new.paths, *cited]))
+    text = searchable(" ".join([new.summary, new.detail, *new.paths, *cited, *new.triggers]))
     fields = new.model_dump()
     params = fields | place | {"author_id": author.id, "text": text, "cites": Jsonb(fields["cites"])}
     try:
@@ -147,6 +162,14 @@ async def about(conn: AsyncConnection, reader: Member, remote: str, files: list[
         given=[record for record, ok in zip(found, mine) if ok],
         waiting=[record for record, ok in zip(found, mine) if not ok],
     )
+
+
+async def triggered(conn: AsyncConnection, reader: Member, remote: str) -> list[Record]:
+    """The lessons with triggers that the reader's agent may be given in this repo, newest first."""
+    await teams.check(conn, reader, remote)
+    async with conn.cursor(row_factory=class_row(Record)) as cur:
+        await cur.execute(_TRIGGERED, _reader(reader) | {"remote": remote, "teams": reader.teams})
+        return await cur.fetchall()
 
 
 async def confirm(conn: AsyncConnection, member: Member, record_id: UUID) -> Record:

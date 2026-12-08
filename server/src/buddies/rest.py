@@ -66,6 +66,20 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         unsaid = [message.model_dump(mode="json", exclude={"text"}) for message in sent if message.id not in ask.noted]
         return JSONResponse({"lessons": _plain(lessons), "waiting": waiting, "work": _plain(others), "messages": unsaid})
 
+    @mcp.custom_route("/triggered", methods=["GET"])
+    async def triggered(request: Request) -> JSONResponse:
+        """The lessons a hook gives when a command, or what it printed, has one of their triggers.
+
+        The hook keeps them for a while and looks for the triggers itself, so
+        what an agent runs and what comes out of it never leave its machine.
+        """
+        member = require(READ)
+        with _refusals():
+            remote = normalize_remote(request.query_params.get("repo", ""))
+            async with pool.connection() as conn:
+                found = await records.triggered(conn, member, remote)
+        return JSONResponse({"lessons": _plain(found)})
+
     @mcp.custom_route("/working", methods=["GET"])
     async def working(request: Request) -> JSONResponse:
         member = require(READ)
