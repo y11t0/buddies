@@ -67,7 +67,8 @@ pub fn ago(minutes: u64) -> String {
     match minutes {
         0 => "just now".to_string(),
         1..60 => format!("{minutes} min ago"),
-        _ => format!("{} h ago", minutes / 60),
+        60..1440 => format!("{} h ago", minutes / 60),
+        _ => format!("{} d ago", minutes / 1440),
     }
 }
 

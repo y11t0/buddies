@@ -43,6 +43,8 @@ pub struct Told {
     /// The ids of lessons only their author stands behind: counted, not shown.
     pub waiting: Vec<String>,
     pub work: Vec<Work>,
+    /// Messages the member's agents have yet to read: who sent each and when.
+    pub messages: Vec<Message>,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +86,16 @@ pub struct Work {
 #[derive(Deserialize)]
 struct Working {
     work: Vec<Work>,
+}
+
+/// A note a teammate's agent sent to the member's agents, or to everyone
+/// working in the repo: what a hook is told of it, which is never what it says.
+#[derive(Deserialize)]
+pub struct Message {
+    pub id: String,
+    pub sender: String,
+    pub everyone: bool,
+    pub minutes: u64,
 }
 
 impl Server {
