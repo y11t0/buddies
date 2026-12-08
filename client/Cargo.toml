@@ -1,0 +1,15 @@
+[package]
+name = "buddies"
+version = "0.1.0"
+edition = "2024"
+description = "Connects your coding agents to your team's Buddies server"
+license = "Apache-2.0"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive", "env"] }
+serde = { version = "1.0.229", features = ["derive"] }
+ureq = { version = "3.6.0", features = ["json"] }
+
+[profile.release]
+lto = true
+strip = true
