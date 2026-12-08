@@ -124,7 +124,8 @@ def test_an_edit_is_noted_and_the_next_agent_is_told(http: TestClient, signed: S
     edit = {"repo": SHOP, "branch": "grace/cents", "files": [PAY], "editing": True}
     read = {"repo": SHOP, "branch": "main", "files": [PAY]}
 
-    assert http.post("/touch", json=edit, headers=grace).json() == {"lessons": [], "waiting": [], "work": []}
+    nothing = {"lessons": [], "waiting": [], "work": [], "messages": []}
+    assert http.post("/touch", json=edit, headers=grace).json() == nothing
     told = http.post("/touch", json=read, headers=ada).json()["work"]
 
     assert [(each["member"], each["branch"], each["paths"]) for each in told] == [("grace", "grace/cents", [PAY])]

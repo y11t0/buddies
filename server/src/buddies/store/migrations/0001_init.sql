@@ -129,3 +129,26 @@ create table edits (
 );
 
 create index edits_recent on edits (repo_id, at);
+
+-- A note from one member's agent to another member's agents, or with no
+-- recipient to everyone working in the repo. A message is its sender's word
+-- alone and nobody confirms it, so no agent is ever given one unasked: a hook
+-- says only that one is waiting and from whom, and the agent reads it itself.
+create table messages (
+    id uuid primary key default uuidv7(),
+    repo_id uuid not null references repos,
+    sender_id uuid not null references members,
+    recipient_id uuid references members,
+    text text not null,
+    created_at timestamptz not null default now()
+);
+
+create index messages_recent on messages (repo_id, created_at);
+
+-- When a member's agents first read a message.
+create table reads (
+    message_id uuid not null references messages,
+    member_id uuid not null references members,
+    at timestamptz not null default now(),
+    primary key (message_id, member_id)
+);

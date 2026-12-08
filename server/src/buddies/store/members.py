@@ -30,6 +30,13 @@ async def by_token(conn: AsyncConnection, token: str) -> Member | None:
         return await cur.fetchone()
 
 
+async def by_name(conn: AsyncConnection, name: str) -> Member | None:
+    """The member of this name, unless they are blocked."""
+    async with conn.cursor(row_factory=class_row(Member)) as cur:
+        await cur.execute(_SELECT + "where m.name = %s and m.blocked_at is null", (name,))
+        return await cur.fetchone()
+
+
 async def block(conn: AsyncConnection, name: str) -> None:
     """Refuse a member's token and stop serving what they wrote, until they are unblocked."""
     await _set_blocked(conn, name, "now()")

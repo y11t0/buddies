@@ -16,7 +16,7 @@ from buddies.auth import require
 from buddies.core.identity import normalize_remote
 from buddies.core.models import READ, WRITE, NoAccess, NotYourTeam, OwnLesson, Path, TooMany, Unknown
 from buddies.core.text import Line
-from buddies.store import records, work
+from buddies.store import messages, records, work
 
 
 class Touch(BaseModel):
@@ -44,8 +44,9 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
     async def touch(request: Request) -> JSONResponse:
         """What an agent's hook may put in front of the model: confirmed lessons and facts about others' work.
 
-        Lessons that only their author stands behind are counted, not given. An
-        edit is also noted, so that the others can be told in turn.
+        Lessons that only their author stands behind are counted, not given, and
+        of a message only who sent it and when. An edit is also noted, so that
+        the others can be told in turn.
         """
         member = require(READ)
         with _refusals():
@@ -56,9 +57,11 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
                     await work.edited(conn, member, remote, ask.branch, ask.files)
                 found = await records.about(conn, member, remote, ask.files)
                 others = await work.near(conn, member, remote, ask.branch, ask.files, ask.seen, limit=5)
+                sent = await messages.waiting(conn, member, remote)
         lessons = [lesson for lesson in found.given if lesson.id not in ask.seen][:3]
         waiting = [str(lesson.id) for lesson in found.waiting if lesson.id not in ask.noted]
-        return JSONResponse({"lessons": _plain(lessons), "waiting": waiting, "work": _plain(others)})
+        unsaid = [message.model_dump(mode="json", exclude={"text"}) for message in sent if message.id not in ask.noted]
+        return JSONResponse({"lessons": _plain(lessons), "waiting": waiting, "work": _plain(others), "messages": unsaid})
 
     @mcp.custom_route("/working", methods=["GET"])
     async def working(request: Request) -> JSONResponse:
@@ -78,6 +81,16 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
             async with pool.connection() as conn:
                 found = await records.about(conn, member, remote, None)
         return JSONResponse({"lessons": _plain(found.waiting)})
+
+    @mcp.custom_route("/inbox", methods=["GET"])
+    async def inbox(request: Request) -> JSONResponse:
+        """The messages sent to the member in the repo these last days, for a person: looking reads none of them."""
+        member = require(READ)
+        with _refusals():
+            remote = normalize_remote(request.query_params.get("repo", ""))
+            async with pool.connection() as conn:
+                found = await messages.recent(conn, member, remote)
+        return JSONResponse({"messages": _plain(found)})
 
     @mcp.custom_route("/confirm", methods=["POST"])
     async def confirm(request: Request) -> JSONResponse:

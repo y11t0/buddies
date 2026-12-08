@@ -9,21 +9,14 @@ from psycopg.rows import class_row
 from buddies.core.models import Member, Work
 from buddies.core.paths import covers
 from buddies.store import limits, teams
+from buddies.store.repos import WITH_REPO
 
 # Work is shown this long after it was said or last seen, then ignored. Agents
 # cannot be trusted to say when they are done, so nothing has to be released.
 LIVE = timedelta(hours=4)
 
-_REPO = """
-with repo as (
-    insert into repos (remote) values (%(remote)s)
-    on conflict (remote) do update set remote = excluded.remote
-    returning id
-)
-"""
-
 _CLAIM = (
-    _REPO
+    WITH_REPO
     + """
 insert into claims (repo_id, member_id, summary, paths)
 select id, %(member_id)s, %(summary)s, %(paths)s from repo
@@ -31,7 +24,7 @@ select id, %(member_id)s, %(summary)s, %(paths)s from repo
 )
 
 _EDITED = (
-    _REPO
+    WITH_REPO
     + """
 insert into edits (repo_id, member_id, branch, path)
 select repo.id, %(member_id)s, %(branch)s, file.path

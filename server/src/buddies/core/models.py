@@ -77,6 +77,17 @@ class Work(BaseModel):
     minutes: int = Field(description="How many minutes ago it was said, or the files were last changed.")
 
 
+class Message(BaseModel):
+    """A note one member's agent sent to another member's agents, or to everyone working in a repo."""
+
+    id: UUID
+    sender: str
+    everyone: bool = Field(description="True when it went to everyone working in the repo, not to your user alone.")
+    text: str
+    minutes: int = Field(description="How many minutes ago it was sent.")
+    read: bool = Field(description="True when a session of your own user has read it before.")
+
+
 class CannotSupersede(Exception):
     """The record to replace is in another repo or team, or has already been replaced."""
 
@@ -95,6 +106,10 @@ class NoAccess(Exception):
 
 class Unknown(Exception):
     """No team, member or lesson goes by this."""
+
+
+class Unreachable(Exception):
+    """A message was for a member who does not exist, cannot read the repo, or sent it."""
 
 
 class OwnLesson(Exception):
