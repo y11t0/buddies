@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import NamedTuple
 from uuid import UUID
 
@@ -10,6 +11,11 @@ from buddies.core.models import EVERYONE, CannotSupersede, Member, NewRecord, No
 from buddies.core.paths import covers
 from buddies.core.search import searchable
 from buddies.store import limits, teams
+
+# A lesson counts for this long after a member last stood behind it: its author
+# by writing it, or another member by confirming it. After that it is neither
+# found nor given until somebody confirms it again. Nothing is deleted.
+LASTS = timedelta(days=90)
 
 # The repo row is created on a repo's first lesson; a lesson for a team or for everyone has none.
 _INSERT = """
@@ -44,6 +50,8 @@ not exists (
 )
 """
 
+_FRESH = "r.vouched_at > now() - %(lasts)s"
+
 # A reader gets the repo's lessons together with those of their teams and of everyone.
 # The query terms are OR-ed, so a lesson matching more of them ranks higher.
 _SEARCH = f"""
@@ -51,12 +59,13 @@ _SEARCH = f"""
 cross join (select replace(plainto_tsquery('english', %(query)s)::text, '&', '|')::tsquery as terms) q
 where (p.remote = %(remote)s or (r.repo_id is null and (r.team_id is null or t.name = any(%(teams)s))))
   and r.search @@ q.terms
+  and {_FRESH}
   and {_CURRENT}
 order by ts_rank(r.search, q.terms) desc, r.id desc
 limit %(limit)s
 """
 
-_IN_REPO = f"{_LESSONS} where p.remote = %(remote)s and {_CURRENT} order by r.id desc"
+_IN_REPO = f"{_LESSONS} where p.remote = %(remote)s and {_FRESH} and {_CURRENT} order by r.id desc"
 
 _ONE = f"{_LESSONS} where r.id = %(id)s"
 
@@ -65,7 +74,10 @@ select r.id, r.created_at, m.name as author, coalesce(p.remote, t.name, %(everyo
        m.blocked_at is not null as blocked,
        exists (select from withdrawals w where w.record_id = r.id) as withdrawn,
        array(select by.name from confirmations c join members by on by.id = c.member_id
-             where c.record_id = r.id order by c.at) as confirmed_by
+             where c.record_id = r.id order by c.at) as confirmed_by,
+       greatest(r.created_at,
+                (select max(c.at) from confirmations c join members by on by.id = c.member_id
+                 where c.record_id = r.id and by.blocked_at is null)) <= now() - %(lasts)s as expired
 from records r
 join members m on m.id = r.author_id
 left join repos p on p.id = r.repo_id
@@ -138,7 +150,10 @@ async def about(conn: AsyncConnection, reader: Member, remote: str, files: list[
 
 
 async def confirm(conn: AsyncConnection, member: Member, record_id: UUID) -> Record:
-    """Add a member's word to a lesson somebody else wrote, after which it is given to everyone's agents."""
+    """Add a member's word to a lesson somebody else wrote, after which it is given to everyone's agents.
+
+    Confirming a lesson again, expired or not, makes it count from now.
+    """
     async with conn.cursor(row_factory=dict_row) as cur:
         row = await (await cur.execute(_ONE, _reader(member) | {"id": record_id})).fetchone()
     if row is None:
@@ -150,12 +165,13 @@ async def confirm(conn: AsyncConnection, member: Member, record_id: UUID) -> Rec
         raise NotYourTeam(record.team)
     if record.author == member.name:
         raise OwnLesson
+    await limits.check(conn, member, "confirmations")
+    await conn.execute(
+        "insert into confirmations (record_id, member_id) values (%s, %s)"
+        " on conflict (record_id, member_id) do update set at = now()",
+        (record_id, member.id),
+    )
     if member.name not in record.confirmed_by:
-        await limits.check(conn, member, "confirmations")
-        await conn.execute(
-            "insert into confirmations (record_id, member_id) values (%s, %s) on conflict do nothing",
-            (record_id, member.id),
-        )
         record.confirmed_by.append(member.name)
     return record
 
@@ -174,11 +190,11 @@ async def restore(conn: AsyncConnection, record_id: UUID) -> None:
 
 
 async def every(conn: AsyncConnection, author: str | None, limit: int | None) -> list[dict]:
-    """The newest lessons with what became of each, withdrawn ones and those of blocked members included."""
+    """The newest lessons with what became of each: withdrawn and expired ones and those of blocked members too."""
     async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(_EVERY, {"author": author, "limit": limit, "everyone": EVERYONE})
+        await cur.execute(_EVERY, {"author": author, "limit": limit, "everyone": EVERYONE, "lasts": LASTS})
         return await cur.fetchall()
 
 
 def _reader(reader: Member) -> dict:
-    return {"reader_id": reader.id, "everyone": EVERYONE}
+    return {"reader_id": reader.id, "everyone": EVERYONE, "lasts": LASTS}

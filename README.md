@@ -29,7 +29,8 @@ Early development. What works today:
 - Corrections: a new lesson can replace an old one. Lessons are never edited or
   deleted; the replaced one simply stops being returned.
 - Lessons that go out of date: a lesson can cite the code it depends on, and an
-  agent whose checkout no longer has that code is told so.
+  agent whose checkout no longer has that code is told so. A lesson nobody has
+  stood behind for 90 days stops being given.
 - Teams: a repo can be given to one or more teams, and only their members can use
   its memory.
 - Wider lessons: one that holds beyond a repo can be recorded for a team or for
@@ -147,6 +148,12 @@ worse than none, because it is read as current.
   The agent is told to go by the code and to tell its user. The check runs on the
   reader's machine, because the answer depends on the branch they are on.
   `buddies pending` shows the same to people.
+- A lesson counts for 90 days after a member last stood behind it: its author by
+  writing it, or another member by confirming it. Then it is no longer found or
+  given. An agent that is given a lesson and finds that it holds can confirm it
+  again, which keeps it for another 90 days.
+- Nothing is deleted. `buddies-server lesson list` shows an expired lesson as
+  such, and a member who confirms it by id brings it back.
 - No lesson is marked out of date because another one looks similar. A lesson is
   replaced only by a correction that names it.
 

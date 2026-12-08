@@ -78,6 +78,7 @@ create trigger records_append_only before update or delete on records
 -- A lesson is its author's word alone until another member confirms it. Only
 -- then is it given to other agents unasked, and only then does it hide the
 -- lesson it replaces: one agent gone wrong cannot speak to the others alone.
+-- Confirming again moves `at` forward, which keeps the lesson from expiring.
 create table confirmations (
     record_id uuid not null references records,
     member_id uuid not null references members,
@@ -92,12 +93,17 @@ create table withdrawals (
 );
 
 -- The lessons that count: not withdrawn, and written by a member who is not
--- blocked. `confirmed_by` names the members, not blocked either, who confirmed each.
+-- blocked. `confirmed_by` names the members, not blocked either, who confirmed
+-- each, and `vouched_at` is when a member last stood behind it: its author by
+-- writing it, or another member by confirming it.
 create view live_records as
 select r.*,
        array(select by.name from confirmations c join members by on by.id = c.member_id
              where c.record_id = r.id and by.blocked_at is null
-             order by c.at) as confirmed_by
+             order by c.at) as confirmed_by,
+       greatest(r.created_at,
+                (select max(c.at) from confirmations c join members by on by.id = c.member_id
+                 where c.record_id = r.id and by.blocked_at is null)) as vouched_at
 from records r
 join members m on m.id = r.author_id
 where m.blocked_at is null

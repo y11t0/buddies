@@ -125,6 +125,9 @@ def unblock(name: str) -> None:
 def lesson_list(*, by: str | None = None, limit: int = 30) -> None:
     """Show the newest lessons and what became of each.
 
+    An expired lesson is one nobody stood behind for 90 days. It is no longer
+    found or given; a member who confirms it by id brings it back.
+
     Parameters
     ----------
     by
@@ -138,6 +141,8 @@ def lesson_list(*, by: str | None = None, limit: int = 30) -> None:
             state = "[red]withdrawn"
         elif row["blocked"]:
             state = "[red]author blocked"
+        elif row["expired"]:
+            state = "[yellow]expired"
         elif row["confirmed_by"]:
             state = f"[green]confirmed by {', '.join(row['confirmed_by'])}"
         else:

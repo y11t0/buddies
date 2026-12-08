@@ -130,6 +130,10 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
 
         Your user's name is put on it next to the author's, and from then on it is
         given to every agent that touches its files. Confirm only what you verified.
+
+        A lesson that no member has stood behind for 90 days is no longer found or
+        given. Confirming one you were given and found to hold, even one that is
+        confirmed already, keeps it for another 90.
         """
         try:
             async with pool.connection() as conn:
