@@ -8,14 +8,9 @@ without being asked anything.
 
 import base64
 import secrets
-import socket
-import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
 
 import jwt
-import uvicorn
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -92,21 +87,3 @@ class IdentityProvider:
         key = jwt.algorithms.RSAAlgorithm.to_jwk(self._key.public_key(), as_dict=True)
         return JSONResponse({"keys": [key | {"kid": "one", "use": "sig", "alg": "RS256"}]})
 
-
-@contextmanager
-def running() -> Iterator[IdentityProvider]:
-    """The identity provider on a port of this machine, for as long as the block lasts."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    idp = IdentityProvider(f"http://127.0.0.1:{port}")
-    server = uvicorn.Server(uvicorn.Config(idp.app, host="127.0.0.1", port=port, log_level="error"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    while not server.started:
-        time.sleep(0.01)
-    try:
-        yield idp
-    finally:
-        server.should_exit = True
-        thread.join()

@@ -7,7 +7,7 @@ import httpx2
 from cyclopts import App
 from psycopg import AsyncConnection, OperationalError
 from psycopg.conninfo import conninfo_to_dict
-from psycopg.errors import UniqueViolation
+from psycopg.errors import FeatureNotSupported, InsufficientPrivilege, UniqueViolation
 from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
@@ -20,7 +20,7 @@ from buddies.banner import banner
 from buddies.config import Settings
 from buddies.core.identity import normalize_grant
 from buddies.core.models import EVERYONE, READ, WRITE, Unknown
-from buddies.store import members, records, teams
+from buddies.store import members, records, teams, vectors
 from buddies.store.schema import migrate
 
 app = App(
@@ -66,6 +66,9 @@ def serve() -> None:
     facts.add_row("[dim]members", str(people) if people else "none yet, run [bold]buddies-server member add NAME")
     if settings.oidc_issuer:
         facts.add_row("[dim]sign-in", f"{settings.oidc_issuer} [dim]coming back to[/] {settings.url}/auth/callback")
+    if settings.embeddings_model:
+        model = f"{settings.embeddings_model} [dim]at[/] {settings.embeddings_url}"
+        facts.add_row("[dim]search", f"by words and by meaning, {model}")
     console.print(Padding(facts, (0, 2, 1, 2), expand=False))
 
     server.run(transport="http", host=settings.host, port=settings.port, stateless_http=True, show_banner=False)
@@ -287,7 +290,17 @@ def revoke(team: str, repo: str) -> None:
 
 async def _prepare(settings: Settings) -> tuple[list[str], int]:
     async with _database(settings) as conn:
-        return await migrate(conn), len(await members.all(conn))
+        applied = await migrate(conn)
+        if settings.embeddings_model:
+            try:
+                await vectors.prepare(conn, settings.embeddings_model)
+            except (FeatureNotSupported, InsufficientPrivilege) as error:
+                _fail(
+                    "search by meaning needs the pgvector extension, and this database would not add it\n"
+                    f"    {error.diag.message_primary}\n"
+                    "    Use the [bold]pgvector/pgvector[/] image as compose.yaml does, or see github.com/pgvector/pgvector."
+                )
+        return applied, len(await members.all(conn))
 
 
 def _run[T](work: Callable[[AsyncConnection], Awaitable[T]], taken: str = "that name is taken") -> T:

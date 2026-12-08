@@ -11,6 +11,7 @@ from buddies.core.models import EVERYONE, CannotSupersede, Member, NewRecord, No
 from buddies.core.paths import covers
 from buddies.core.search import searchable
 from buddies.store import limits, teams
+from buddies.store.vectors import Vector
 
 # A lesson counts for this long after a member last stood behind it: its author
 # by writing it, or another member by confirming it. After that it is neither
@@ -65,6 +66,28 @@ where {_IN_REACH}
   and {_FRESH}
   and {_CURRENT}
 order by ts_rank(r.search, q.terms) desc, r.id desc
+limit %(limit)s
+"""
+
+# On a server with an embedding model. The lessons that have every word of the
+# query still come first, as they do for a query made of names from the code.
+# The rest follow by how near their meaning is to the query's, which finds a
+# lesson that says it in other words or in another language. A lesson the model
+# has not placed yet is found by any of the words, after the others.
+_SEARCH_BY_MEANING = f"""
+{_LESSONS}
+left join record_vectors v on v.record_id = r.id and v.model = %(model)s
+cross join (select plainto_tsquery('english', %(query)s) as every_word,
+                   replace(plainto_tsquery('english', %(query)s)::text, '&', '|')::tsquery as any_word) q
+where {_IN_REACH}
+  and (v.record_id is not null or r.search @@ q.any_word)
+  and {_FRESH}
+  and {_CURRENT}
+order by r.search @@ q.every_word desc,
+         case when r.search @@ q.every_word then ts_rank(r.search, q.every_word) end desc nulls last,
+         v.vector <=> %(vector)s::vector,
+         ts_rank(r.search, q.any_word) desc,
+         r.id desc
 limit %(limit)s
 """
 
@@ -139,11 +162,17 @@ async def remember(
     return Record(**new.model_dump(), id=row[0], author=author.name, created_at=row[1], team=team)
 
 
-async def search(conn: AsyncConnection, reader: Member, remote: str, query: str, limit: int) -> list[Record]:
+async def search(
+    conn: AsyncConnection, reader: Member, remote: str, query: str, limit: int, near: Vector | None = None
+) -> list[Record]:
+    """The lessons in the reader's reach that fit the query best: by its words, and with `near`, by its meaning too."""
     await teams.check(conn, reader, remote)
     params = _reader(reader) | {"remote": remote, "teams": reader.teams, "query": searchable(query), "limit": limit}
     async with conn.cursor(row_factory=class_row(Record)) as cur:
-        await cur.execute(_SEARCH, params)
+        if near is None:
+            await cur.execute(_SEARCH, params)
+        else:
+            await cur.execute(_SEARCH_BY_MEANING, params | {"model": near.model, "vector": str(near)})
         return await cur.fetchall()
 
 

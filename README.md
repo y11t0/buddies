@@ -15,7 +15,8 @@ Early development. What works today:
 
 - `remember`: an agent records a lesson (a pitfall and its fix, a decision, a
   convention, an environment fact) for a repo.
-- `search`: any teammate's agent finds the current lessons for that repo.
+- `search`: any teammate's agent finds the current lessons for that repo, by
+  their words, and with an embedding model of your choice by their meaning too.
 - Delivery: when an agent reads or edits a file, it is given the lessons recorded
   about that file, without having to search. Works in Claude Code, Codex and Cursor.
 - Lessons about no file: a lesson can name the commands and the error messages
@@ -285,6 +286,54 @@ Most lessons are about one repo. When a lesson holds beyond the repo it was lear
 in (a fact about staging, a company-wide convention), an agent can record it for
 one of its teams or for `everyone`. A team's lessons reach its members in whatever
 repo they work; `everyone`'s reach all members.
+
+## Search by meaning
+
+Search goes by words: a query finds the lessons that share its words, and the
+names in code count as words. That suits `stripeHandler` or a line of an error
+message. It misses the lesson that says the same thing in other words, or in
+another language than the query. A server that is given an embedding model finds
+those too.
+
+The model sits behind any API that speaks OpenAI's embeddings protocol: one you
+run yourself (Ollama, llama.cpp and text-embeddings-inference speak it) or a
+provider's.
+
+```sh
+BUDDIES_EMBEDDINGS_URL=http://localhost:11434/v1   # the address that has /embeddings below it
+BUDDIES_EMBEDDINGS_MODEL=bge-m3
+BUDDIES_EMBEDDINGS_KEY=...                         # only where the API asks for one
+```
+
+The database needs the pgvector extension, which the image in `compose.yaml` has.
+
+Lessons that have every word of a query still come first, and the rest follow by
+how near their meaning is to the query's. The model places a lesson when it is
+written, and the lessons from before when the server starts. Whenever the model
+does not answer, search goes by words as it did. A different model places every
+lesson again.
+
+What it changes, on the 42 lessons and 119 queries in
+`server/tests/search_cases.py` with `BAAI/bge-m3`, counting the queries whose
+lesson is among the first three results:
+
+| queries | by words | with the model |
+| --- | --- | --- |
+| in the lesson's own words (43) | 42 | 43 |
+| in other words (32) | 7 | 24 |
+| in Turkish, for a lesson in English (16) | 3 | 14 |
+| in Turkish, for a lesson in Turkish (18) | 16 | 18 |
+| in English, for a lesson in Turkish (10) | 8 | 10 |
+
+Before you turn it on:
+
+- The text of every lesson and of every search goes to the model. With a
+  provider's API that is outside your network; a model you run keeps it inside.
+- The numbers with the model were measured by a script that ranks the way the
+  server does, not through a running server, and the server has been run
+  against a stand-in model only. To measure through the server with a real one,
+  run `uv run pytest` with `BUDDIES_TEST_EMBEDDINGS_URL` and
+  `BUDDIES_TEST_EMBEDDINGS_MODEL` set.
 
 ## Signing in with a company account
 

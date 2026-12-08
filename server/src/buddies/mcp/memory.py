@@ -23,14 +23,21 @@ from buddies.core.models import (
     Unknown,
 )
 from buddies.mcp.common import Repo, no_access, too_many
+from buddies.meaning import Meaning
 from buddies.store import records
 
+BY_WORDS = "A few specific keywords: file names, error text, command names."
+BY_MEANING = (
+    "What you want to know, in your own words, or keywords: file names, error text, command names."
+    " The nearest lessons there are come back, even when none is about it."
+)
 
-def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
+
+def register(mcp: FastMCP, pool: AsyncConnectionPool, meaning: Meaning) -> None:
     @mcp.tool(auth=require_scopes(READ))
     async def search(
         repo: Repo,
-        query: Annotated[str, Field(description="A few specific keywords: file names, error text, command names.")],
+        query: Annotated[str, Field(description=BY_MEANING if meaning.model else BY_WORDS)],
         limit: Annotated[int, Field(ge=1, le=10)] = 3,
     ) -> list[Record]:
         """Find lessons your teammates' agents recorded for this repo.
@@ -45,9 +52,10 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         of code a lesson depends on, as they were when it was written: if the file
         no longer has them, the code has changed since, and the code is right.
         """
+        near = await meaning.of(query)
         try:
             async with pool.connection() as conn:
-                return await records.search(conn, current_member(), normalize_remote(repo), query, limit)
+                return await records.search(conn, current_member(), normalize_remote(repo), query, limit, near)
         except NoAccess as error:
             raise no_access(error) from None
 
@@ -88,7 +96,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         member = current_member()
         try:
             async with pool.connection() as conn:
-                return await records.remember(conn, member, normalize_remote(repo), lesson, team)
+                record = await records.remember(conn, member, normalize_remote(repo), lesson, team)
         except CannotSupersede:
             raise ToolError(
                 f"Lesson {lesson.supersedes} belongs to another repo or team."
@@ -103,6 +111,8 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
             raise no_access(error) from None
         except TooMany as error:
             raise too_many(error) from None
+        meaning.wrote()
+        return record
 
     @mcp.tool(auth=require_scopes(READ))
     async def pending(

@@ -1,6 +1,7 @@
 services:
   db:
-    image: postgres:18
+    # Postgres with the pgvector extension, which search by meaning needs.
+    image: pgvector/pgvector:pg18
     environment:
       POSTGRES_USER: buddies
       POSTGRES_PASSWORD: buddies
@@ -25,6 +26,10 @@ services:
       BUDDIES_OIDC_ISSUER: ${BUDDIES_OIDC_ISSUER:-}
       BUDDIES_OIDC_CLIENT_ID: ${BUDDIES_OIDC_CLIENT_ID:-}
       BUDDIES_OIDC_CLIENT_SECRET: ${BUDDIES_OIDC_CLIENT_SECRET:-}
+      # Search by meaning: the first two together, the key where the API asks for one. See the README.
+      BUDDIES_EMBEDDINGS_URL: ${BUDDIES_EMBEDDINGS_URL:-}
+      BUDDIES_EMBEDDINGS_MODEL: ${BUDDIES_EMBEDDINGS_MODEL:-}
+      BUDDIES_EMBEDDINGS_KEY: ${BUDDIES_EMBEDDINGS_KEY:-}
     ports:
       - "8090:8090"
     depends_on:

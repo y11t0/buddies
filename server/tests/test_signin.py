@@ -13,6 +13,7 @@ from psycopg import AsyncConnection, connect
 from starlette.testclient import TestClient
 
 import idp
+from served import serving
 from buddies.app import create_app
 from buddies.config import Settings
 from buddies.core.models import READ, WRITE
@@ -27,7 +28,7 @@ AS_AGENT = {"Accept": "application/json, text/event-stream"}
 
 @pytest.fixture(scope="module")
 def provider() -> Iterator[idp.IdentityProvider]:
-    with idp.running() as provider:
+    with serving(idp.IdentityProvider) as provider:
         yield provider
 
 

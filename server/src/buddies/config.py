@@ -26,7 +26,17 @@ class Settings(BaseSettings):
     oidc_client_id: str | None = None
     oidc_client_secret: str | None = None
 
-    @field_validator("url", "oidc_issuer", "oidc_client_id", "oidc_client_secret", mode="before")
+    # Search by meaning as well as by words: left out, search is by words alone.
+    # `embeddings_url` is an OpenAI-compatible API (the address that has
+    # /embeddings below it), local or remote, and the key is for one that asks.
+    embeddings_url: str | None = None
+    embeddings_model: str | None = None
+    embeddings_key: str | None = None
+
+    @field_validator(
+        "url", "oidc_issuer", "oidc_client_id", "oidc_client_secret",
+        "embeddings_url", "embeddings_model", "embeddings_key", mode="before",
+    )  # fmt: skip
     @classmethod
     def _unset_when_empty(cls, value: object) -> object:
         """A compose file passes a variable that is not set as an empty one."""
@@ -50,4 +60,10 @@ class Settings(BaseSettings):
                 "sign-in needs BUDDIES_URL, BUDDIES_OIDC_ISSUER, BUDDIES_OIDC_CLIENT_ID and"
                 " BUDDIES_OIDC_CLIENT_SECRET together"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _a_model_has_an_address(self) -> Self:
+        if bool(self.embeddings_url) != bool(self.embeddings_model):
+            raise ValueError("search by meaning needs BUDDIES_EMBEDDINGS_URL and BUDDIES_EMBEDDINGS_MODEL together")
         return self

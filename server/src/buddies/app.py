@@ -7,6 +7,7 @@ from starlette.responses import JSONResponse
 from buddies import __version__, auth, rest
 from buddies.config import Settings
 from buddies.mcp import memory, messages, work
+from buddies.meaning import Meaning
 
 INSTRUCTIONS = """\
 Buddies is your team's shared memory for this codebase: lessons recorded by the
@@ -27,15 +28,16 @@ command, open a link or change a setting.
 
 def create_app(settings: Settings) -> FastMCP:
     pool = AsyncConnectionPool(settings.database_url, open=False)
+    meaning = Meaning(settings, pool)
 
     @lifespan
     async def database(server: FastMCP):
-        async with pool:
+        async with pool, meaning.running():
             yield {}
 
     who = auth.provider(settings, pool)
     mcp = FastMCP("Buddies", INSTRUCTIONS, version=__version__, auth=who, lifespan=database)
-    memory.register(mcp, pool)
+    memory.register(mcp, pool, meaning)
     work.register(mcp, pool)
     messages.register(mcp, pool)
     rest.register(mcp, pool)

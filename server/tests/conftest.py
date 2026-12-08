@@ -1,7 +1,9 @@
 import asyncio
 import json
 import os
+from functools import partial
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import contextmanager
 
 import pytest
 from psycopg import AsyncConnection, connect
@@ -64,27 +66,34 @@ async def ada(enroll: Callable[..., Awaitable[Member]]) -> Member:
     return await enroll("ada")
 
 
-@pytest.fixture
-def http(database_url: str) -> Iterator[TestClient]:
-    """The server over HTTP, on an empty database."""
-    with connect(database_url) as setup:
-        setup.execute("truncate members, repos, teams cascade")
-    app = create_app(Settings(database_url=database_url)).http_app(stateless_http=True)
+@contextmanager
+def server(database_url: str, **settings: str) -> Iterator[TestClient]:
+    """The server over HTTP on that database, set up as given."""
+    app = create_app(Settings(database_url=database_url, **settings)).http_app(stateless_http=True)
     with TestClient(app) as client:
         yield client
 
 
 @pytest.fixture
-def call(http: TestClient) -> Callable[..., dict]:
+def http(database_url: str) -> Iterator[TestClient]:
+    """The server over HTTP, on an empty database."""
+    with connect(database_url) as setup:
+        setup.execute("truncate members, repos, teams cascade")
+    with server(database_url) as client:
+        yield client
+
+
+def call_on(http: TestClient, who: dict[str, str], tool: str, **arguments: object) -> dict:
     """Call a tool the way an agent does, as the member whose header is given, and return its result."""
+    ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+    answer = http.post("/mcp", json=ask, headers=who | {"Accept": "application/json, text/event-stream"})
+    data = next(line for line in answer.text.splitlines() if line.startswith("data: "))
+    return json.loads(data.removeprefix("data: "))["result"]
 
-    def call(who: dict[str, str], tool: str, **arguments: object) -> dict:
-        ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
-        answer = http.post("/mcp", json=ask, headers=who | {"Accept": "application/json, text/event-stream"})
-        data = next(line for line in answer.text.splitlines() if line.startswith("data: "))
-        return json.loads(data.removeprefix("data: "))["result"]
 
-    return call
+@pytest.fixture
+def call(http: TestClient) -> Callable[..., dict]:
+    return partial(call_on, http)
 
 
 @pytest.fixture

@@ -79,6 +79,7 @@ source = { editable = "." }
 dependencies = [
     { name = "cyclopts" },
     { name = "fastmcp" },
+    { name = "httpx2" },
     { name = "psycopg", extra = ["binary", "pool"] },
     { name = "pydantic-settings" },
     { name = "rich" },
@@ -93,6 +94,7 @@ dev = [
 requires-dist = [
     { name = "cyclopts", specifier = ">=5.3" },
     { name = "fastmcp", specifier = ">=4.1.6" },
+    { name = "httpx2", specifier = ">=2.16" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2" },
     { name = "pydantic-settings", specifier = ">=2.16" },
     { name = "rich", specifier = ">=15" },
