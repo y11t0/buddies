@@ -1,0 +1,14 @@
+{
+  "name": "buddies",
+  "description": "Buddies: shared memory and coordination for a team's coding agents.",
+  "owner": {
+    "name": "y11t0"
+  },
+  "plugins": [
+    {
+      "name": "buddies",
+      "source": "./plugin",
+      "description": "Shared memory for your team's coding agents, from your team's Buddies server."
+    }
+  ]
+}

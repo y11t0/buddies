@@ -1,0 +1,24 @@
+{
+  "name": "buddies",
+  "description": "Shared memory for your team's coding agents: lessons about the files you touch, who else is working on them, and messages between agents, from your team's Buddies server.",
+  "author": {
+    "name": "y11t0"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["memory", "team", "coordination", "mcp"],
+  "userConfig": {
+    "server": {
+      "type": "string",
+      "title": "Buddies server",
+      "description": "Address of your team's server, the one you gave to `buddies login`.",
+      "default": "http://127.0.0.1:8090"
+    }
+  },
+  "mcpServers": {
+    "buddies": {
+      "type": "http",
+      "url": "${user_config.server}/mcp",
+      "headersHelper": "buddies headers"
+    }
+  }
+}

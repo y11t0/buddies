@@ -74,6 +74,17 @@ file. Codex asks you to review a new hook once (type `/hooks`). Codex and Cursor
 read the token for their MCP connection from the `BUDDIES_TOKEN` environment
 variable.
 
+Claude Code can take the same hook and server as a plugin instead; use the plugin
+or `setup claude`, not both. From a clone of this repo:
+
+```sh
+claude plugin marketplace add ./
+claude plugin install buddies@buddies --config server=http://localhost:8090
+```
+
+The plugin runs `buddies` from your `PATH`, and `server` is the address you gave
+to `buddies login`.
+
 Any other MCP client works with the URL `http://localhost:8090/mcp` and the header
 `Authorization: Bearer <token>`.
 
@@ -254,6 +265,7 @@ repo they work; `everyone`'s reach all members.
 
 - `server/`: the MCP server (Python, FastMCP, Postgres).
 - `client/`: the `buddies` command-line client (Rust).
+- `plugin/`: the Claude Code plugin, with its marketplace entry in `.claude-plugin/`.
 
 ## Development
 
