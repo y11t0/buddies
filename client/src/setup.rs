@@ -80,26 +80,29 @@ impl Agent {
     }
 
     /// When the agent is to run the hook: around the tools that name the files
-    /// they touch, and when a turn starts. Claude Code and Codex share a shape
-    /// and take what a hook says before a tool runs; Cursor has its own shape
-    /// and takes it only after one, and at the start of a session.
-    fn hooks(self, command: &str) -> [(&'static str, Value); 2] {
+    /// they touch, around commands, and when a turn starts. Claude Code and
+    /// Codex share a shape and take what a hook says before a tool runs; Cursor
+    /// has its own shape and takes it only after one, and at the start of a
+    /// session. Claude Code and Cursor run a hook of its own after a command
+    /// that failed; Codex has one hook for after any command.
+    fn hooks(self, command: &str) -> [(&'static str, Value); 3] {
         let hook = json!({"type": "command", "command": command, "timeout": 5});
-        let before = |tools: &str| json!({"matcher": tools, "hooks": [hook]});
+        let around = |tools: &str| json!({"matcher": tools, "hooks": [hook]});
+        let after = |tools: &str| json!({"command": command, "matcher": tools, "timeout": 5});
         match self {
             Agent::Claude => [
-                ("PreToolUse", before("Read|Edit|Write")),
+                ("PreToolUse", around("Read|Edit|Write|Bash")),
+                ("PostToolUseFailure", around("Bash")),
                 ("UserPromptSubmit", json!({"hooks": [hook]})),
             ],
             Agent::Codex => [
-                ("PreToolUse", before("apply_patch")),
+                ("PreToolUse", around("apply_patch|Bash")),
+                ("PostToolUse", around("Bash")),
                 ("UserPromptSubmit", json!({"hooks": [hook]})),
             ],
             Agent::Cursor => [
-                (
-                    "postToolUse",
-                    json!({"command": command, "matcher": "Read|Write", "timeout": 5}),
-                ),
+                ("postToolUse", after("Read|Write|Shell")),
+                ("postToolUseFailure", after("Shell")),
                 ("sessionStart", json!({"command": command, "timeout": 5})),
             ],
         }
@@ -247,8 +250,14 @@ mod tests {
 
         let after: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         let ours = json!({"type": "command", "command": "\"/usr/bin/buddies\" hook", "timeout": 5});
-        let before_tools = json!([theirs, {"matcher": "Read|Edit|Write", "hooks": [ours]}]);
-        let hooks = json!({"PreToolUse": before_tools, "UserPromptSubmit": [{"hooks": [ours]}]});
+        let before_tools = json!([theirs, {"matcher": "Read|Edit|Write|Bash", "hooks": [ours]}]);
+        let hooks = json!({
+            "PreToolUse": before_tools,
+            // Codex's hook after a command is not one Claude Code is given, so it stays.
+            "PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "\"/old/buddies\" hook", "timeout": 5}]}],
+            "UserPromptSubmit": [{"hooks": [ours]}],
+            "PostToolUseFailure": [{"matcher": "Bash", "hooks": [ours]}],
+        });
         assert_eq!(after, json!({"model": "opus", "hooks": hooks}));
         fs::remove_file(&file).ok();
     }
@@ -291,7 +300,8 @@ mod tests {
         let command = "\"/usr/bin/buddies\" hook";
         let ours = json!({
             "afterFileEdit": [theirs],
-            "postToolUse": [{"command": command, "matcher": "Read|Write", "timeout": 5}],
+            "postToolUse": [{"command": command, "matcher": "Read|Write|Shell", "timeout": 5}],
+            "postToolUseFailure": [{"command": command, "matcher": "Shell", "timeout": 5}],
             "sessionStart": [{"command": command, "timeout": 5}],
         });
         assert_eq!(after, json!({"version": 1, "hooks": ours}));

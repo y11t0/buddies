@@ -18,6 +18,9 @@ Early development. What works today:
 - `search`: any teammate's agent finds the current lessons for that repo.
 - Delivery: when an agent reads or edits a file, it is given the lessons recorded
   about that file, without having to search. Works in Claude Code, Codex and Cursor.
+- Lessons about no file: a lesson can name the commands and the error messages
+  it goes with. An agent about to run such a command, or whose command failed
+  with such a message, is given it.
 - A second pair of eyes: a lesson is given to other agents unasked only after a
   member other than its author has confirmed it, so one agent gone wrong cannot
   speak to the rest alone.
@@ -69,8 +72,9 @@ buddies setup cursor
 ```
 
 `setup` registers the server with the agent over MCP and adds a hook to the agent's
-own settings, to run when you send a prompt and before the agent reads or edits a
-file. Codex asks you to review a new hook once (type `/hooks`). Codex and Cursor
+own settings, to run when you send a prompt, before the agent reads or edits a
+file, and around the commands it runs. Codex asks you to review a new hook once
+(type `/hooks`). Codex and Cursor
 read the token for their MCP connection from the `BUDDIES_TOKEN` environment
 variable.
 
@@ -103,14 +107,31 @@ together with the file.
 - The hook never holds the agent up. When the server is slow or down it gives up
   quietly within two seconds and leaves the server alone for a couple of minutes.
 
+Some lessons are about no file: the tests need the database running, this repo
+uses pnpm. Such a lesson names its triggers: a command as it is typed, or a piece
+of an error message as it is printed.
+
+- When the agent is about to run a command that has a trigger, or a command fails
+  and what it printed has one, the hook gives the lesson, under the same rules as
+  above.
+- A trigger counts only as whole words, so `npm install` is not found in
+  `pnpm install`. Case and spacing do not matter.
+- The hook fetches the repo's lessons that have triggers every ten minutes and
+  looks for the triggers on your machine. What your agent runs and what comes out
+  of it are never sent to the server.
+
 The agents differ in what their hooks allow:
 
 - Codex reads files through shell commands, which do not say which file they are
-  about, so in Codex lessons arrive when it edits a file.
+  about, so in Codex lessons arrive when it edits a file. Codex does not tell a
+  hook whether a command failed, so there the output of every command is looked
+  through for triggers. This part follows Codex's hook documentation and has not
+  been tried in Codex itself yet.
 - Cursor adds what a hook says only after a tool has run and when a session
-  starts. There a lesson arrives right after the file is read or edited, and
-  what waits for you is announced when a session starts. This follows Cursor's
-  hook documentation and has not been tried in Cursor itself yet.
+  starts. There a lesson arrives right after the file is read or edited or the
+  command has run, and what waits for you is announced when a session starts.
+  This follows Cursor's hook documentation and has not been tried in Cursor
+  itself yet.
 - Other MCP clients can use the tools; hook delivery for them is not there yet.
 
 ## One agent gone wrong
@@ -203,9 +224,10 @@ buddies who
 ```
 
 The hook sends the server the repo's remote, the branch name and the paths of the
-files being touched; when you send a prompt, only the remote and the branch. It
-never sends file contents or prompts, and a password or token in the remote's URL
-is removed first.
+files being touched; when you send a prompt, only the remote and the branch; for
+the commands you run, only the remote, once in ten minutes. It never sends file
+contents, prompts, commands or their output, and a password or token in the
+remote's URL is removed first.
 
 ## Messages between agents
 

@@ -3,6 +3,7 @@ mod config;
 mod hook;
 mod repo;
 mod setup;
+mod triggers;
 mod ui;
 
 use std::io::{self, BufRead, IsTerminal};
@@ -203,6 +204,9 @@ fn pending() -> ExitCode {
                 .iter()
                 .map(|evidence| format!("evidence: {evidence}")),
         );
+        if !lesson.triggers.is_empty() {
+            lines.push(format!("comes with: {}", lesson.triggers.join(" · ")));
+        }
         lines.extend(lesson.cites.iter().map(|cite| {
             let here = match repo.has(&cite.path, &cite.text) {
                 true => "still in your checkout",

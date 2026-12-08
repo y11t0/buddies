@@ -47,7 +47,7 @@ pub struct Told {
     pub messages: Vec<Message>,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Lesson {
     pub id: String,
     pub kind: String,
@@ -56,13 +56,15 @@ pub struct Lesson {
     pub paths: Vec<String>,
     pub evidence: Option<String>,
     pub cites: Vec<Cite>,
+    /// Text that brings the lesson to an agent whose command, or what it printed, has it.
+    pub triggers: Vec<String>,
     pub author: String,
     pub created_at: String,
     pub confirmed_by: Vec<String>,
 }
 
 /// Lines of code a lesson depends on, as its author copied them from `path`.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Cite {
     pub path: String,
     pub text: String,
@@ -142,6 +144,15 @@ impl Server {
         let request = self.agent.post(format!("{}/touch", self.url));
         let request = request.header("Authorization", self.bearer());
         request.send_json(ask)?.body_mut().read_json()
+    }
+
+    /// The lessons with triggers that the member's agents may be given in the repo.
+    pub fn triggered(&self, repo: &str) -> Result<Vec<Lesson>, ureq::Error> {
+        let request = self.agent.get(format!("{}/triggered", self.url));
+        let request = request.query("repo", repo);
+        let request = request.header("Authorization", self.bearer());
+        let found: Lessons = request.call()?.body_mut().read_json()?;
+        Ok(found.lessons)
     }
 
     pub fn working(&self, repo: &str) -> Result<Vec<Work>, ureq::Error> {
