@@ -20,11 +20,14 @@ from buddies.store import messages, records, work
 
 
 class Touch(BaseModel):
-    """The files an agent is about to read or edit, and what its session was already given or pointed to."""
+    """The files an agent is about to read or edit, and what its session was already given or pointed to.
+
+    At the start of a turn there are no files yet, and only what waits for the member is asked for.
+    """
 
     repo: str
     branch: Annotated[Line, Field(max_length=200, pattern=r"^\S*$")] = ""
-    files: list[Path] = Field(min_length=1, max_length=50)
+    files: list[Path] = Field(default=[], max_length=50)
     editing: bool = False
     seen: list[UUID] = Field(default=[], max_length=500)
     noted: list[UUID] = Field(default=[], max_length=500)

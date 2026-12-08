@@ -100,4 +100,6 @@ def test_a_member_is_told_who_they_are_and_given_lessons_about_a_file(http: Test
     assert [each["summary"] for each in found["lessons"]] == ["Verify the signature on raw bytes"]
     seen = [found["lessons"][0]["id"]]
     assert http.post("/touch", json={"repo": SHOP, "files": [HANDLER], "seen": seen}, headers=as_ada).json()["lessons"] == []
-    assert http.post("/touch", json={"repo": SHOP, "files": []}, headers=as_ada).status_code == 422
+    nothing = {"lessons": [], "waiting": [], "work": [], "messages": []}
+    assert http.post("/touch", json={"repo": SHOP}, headers=as_ada).json() == nothing
+    assert http.post("/touch", json={"files": [HANDLER]}, headers=as_ada).status_code == 422

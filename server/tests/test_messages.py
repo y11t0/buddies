@@ -139,6 +139,8 @@ def test_a_hook_is_told_who_sent_a_message_and_only_the_agent_that_asks_reads_it
     [waiting] = http.post("/touch", json=touch, headers=ada).json()["messages"]
     assert waiting == {"id": waiting["id"], "sender": "grace", "everyone": False, "minutes": 0, "read": False}
     assert http.post("/touch", json=touch | {"noted": [waiting["id"]]}, headers=ada).json()["messages"] == []
+    # At the start of a turn no file is touched yet, and the message is announced all the same.
+    assert http.post("/touch", json={"repo": SHOP}, headers=ada).json()["messages"] == [waiting]
     assert http.post("/touch", json=touch, headers=grace).json()["messages"] == []
 
     # A person looks without reading it away from their agents.
