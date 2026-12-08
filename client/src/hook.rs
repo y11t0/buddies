@@ -1,10 +1,13 @@
-//! `buddies hook`: a coding agent runs this before it reads or edits a file.
+//! `buddies hook`: a coding agent runs this before it reads or edits a file,
+//! and when its user sends a prompt.
 //!
-//! It asks the server what teammates' agents recorded about that file and who
-//! else is working on it, and prints the answer in the form Claude Code and
-//! Codex add to the model's context. An edit is also reported, so that the
-//! others can be told in turn. A session is told each thing once. Nothing here
-//! may get in the agent's way: every failure ends quietly, with exit code 0.
+//! Before a file is touched it asks the server what teammates' agents recorded
+//! about that file and who else is working on it. At the start of a turn there
+//! is no file yet, and it asks only who sent the member a message. The answer
+//! is printed in the form Claude Code and Codex add to the model's context. An
+//! edit is also reported, so that the others can be told in turn. A session is
+//! told each thing once. Nothing here may get in the agent's way: every
+//! failure ends quietly, with exit code 0. The prompt itself is never read.
 //!
 //! What ends up in the model's context was not asked for by the model, so the
 //! server sends only what more than one member stands behind: lessons a second
@@ -71,11 +74,13 @@ pub fn run() {
 fn deliver() -> Result<(), Failure> {
     let event: Event = serde_json::from_reader(io::stdin().lock())?;
     let config = Config::load();
-    if event.hook_event_name != "PreToolUse" || config.token.is_none() {
-        return Ok(());
-    }
     let touched = touched(&event);
-    if touched.is_empty() {
+    let asking = match event.hook_event_name.as_str() {
+        "UserPromptSubmit" => true,
+        "PreToolUse" => !touched.is_empty(),
+        _ => false,
+    };
+    if !asking || config.token.is_none() {
         return Ok(());
     }
     let repo = Repo::around(&event.cwd)?;
@@ -87,7 +92,8 @@ fn deliver() -> Result<(), Failure> {
         .filter_map(|file| repo.relative(&event.cwd, file))
         .filter(|file| editing || session.is_due(file))
         .collect();
-    if files.is_empty() || session.is_backing_off() {
+    // Only the start of a turn is about no file at all.
+    if (files.is_empty() && !touched.is_empty()) || session.is_backing_off() {
         return Ok(());
     }
 
@@ -103,7 +109,8 @@ fn deliver() -> Result<(), Failure> {
         Ok(told) => {
             session.note(&files, &told)?;
             if let Some(text) = context(&told) {
-                let output = json!({"hookEventName": "PreToolUse", "additionalContext": text});
+                let output =
+                    json!({"hookEventName": event.hook_event_name, "additionalContext": text});
                 println!("{}", json!({ "hookSpecificOutput": output }));
             }
             Ok(())
@@ -394,6 +401,16 @@ mod tests {
     #[test]
     fn other_tools_name_no_file() {
         assert!(touched(&event("Bash", json!({"command": "ls"}))).is_empty());
+    }
+
+    #[test]
+    fn a_prompt_names_no_file() {
+        let sent = json!({
+            "hook_event_name": "UserPromptSubmit", "session_id": "s1", "cwd": "/work/shop",
+            "prompt": "rename cents", "permission_mode": "default",
+        });
+        let event: Event = serde_json::from_value(sent).unwrap();
+        assert!(touched(&event).is_empty());
     }
 
     fn told(lessons: Value, waiting: Value, work: Value) -> Told {

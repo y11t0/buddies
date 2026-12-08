@@ -31,7 +31,7 @@ pub struct Outcome {
 pub fn run(agent: Agent, server: &str) -> Result<Outcome, Box<dyn Error>> {
     let buddies = env::current_exe()?.display().to_string();
     let hooks = agent.hooks_file()?;
-    add_hook(&hooks, agent.matcher(), &format!("\"{buddies}\" hook"))?;
+    add_hooks(&hooks, agent.matcher(), &format!("\"{buddies}\" hook"))?;
 
     let program = agent.program();
     let add = agent.register(&format!("{server}/mcp"), &buddies);
@@ -119,24 +119,32 @@ impl Agent {
     }
 }
 
-/// Add our hook to the agent's file, replacing an earlier one and keeping everything else.
-fn add_hook(file: &Path, matcher: &str, command: &str) -> Result<(), Box<dyn Error>> {
+/// Add our hook to the agent's file, replacing an earlier one and keeping
+/// everything else. It runs before the tools `matcher` names, and when the
+/// user sends a prompt.
+fn add_hooks(file: &Path, matcher: &str, command: &str) -> Result<(), Box<dyn Error>> {
     let mut settings: Value = match fs::read_to_string(file) {
         Ok(text) => serde_json::from_str(&text)
             .map_err(|error| format!("{} is not valid JSON: {error}", file.display()))?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
         Err(error) => return Err(error.into()),
     };
-    let groups = &mut settings["hooks"]["PreToolUse"];
-    if groups.is_null() {
-        *groups = json!([]);
-    }
-    let groups = groups
-        .as_array_mut()
-        .ok_or_else(|| format!("{} has hooks in a shape we do not know", file.display()))?;
-    groups.retain(|group| !is_ours(group));
     let hook = json!({"type": "command", "command": command, "timeout": 5});
-    groups.push(json!({"matcher": matcher, "hooks": [hook]}));
+    let ours = [
+        ("PreToolUse", json!({"matcher": matcher, "hooks": [hook]})),
+        ("UserPromptSubmit", json!({"hooks": [hook]})),
+    ];
+    for (event, group) in ours {
+        let groups = &mut settings["hooks"][event];
+        if groups.is_null() {
+            *groups = json!([]);
+        }
+        let groups = groups
+            .as_array_mut()
+            .ok_or_else(|| format!("{} has hooks in a shape we do not know", file.display()))?;
+        groups.retain(|group| !is_ours(group));
+        groups.push(group);
+    }
 
     fs::create_dir_all(file.parent().unwrap_or(file))?;
     fs::write(file, serde_json::to_string_pretty(&settings)? + "\n")?;
@@ -174,16 +182,14 @@ mod tests {
         let before = json!({"model": "opus", "hooks": {"PreToolUse": [theirs.clone()]}});
         fs::write(&file, before.to_string()).unwrap();
 
-        add_hook(&file, "Read", "\"/old/buddies\" hook").unwrap();
-        add_hook(&file, "Read|Edit|Write", "\"/usr/bin/buddies\" hook").unwrap();
+        add_hooks(&file, "Read", "\"/old/buddies\" hook").unwrap();
+        add_hooks(&file, "Read|Edit|Write", "\"/usr/bin/buddies\" hook").unwrap();
 
         let after: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         let ours = json!({"type": "command", "command": "\"/usr/bin/buddies\" hook", "timeout": 5});
-        let groups = json!([theirs, {"matcher": "Read|Edit|Write", "hooks": [ours]}]);
-        assert_eq!(
-            after,
-            json!({"model": "opus", "hooks": {"PreToolUse": groups}})
-        );
+        let before_tools = json!([theirs, {"matcher": "Read|Edit|Write", "hooks": [ours]}]);
+        let hooks = json!({"PreToolUse": before_tools, "UserPromptSubmit": [{"hooks": [ours]}]});
+        assert_eq!(after, json!({"model": "opus", "hooks": hooks}));
         fs::remove_file(&file).ok();
     }
 
@@ -192,7 +198,7 @@ mod tests {
         let file = env::temp_dir().join(format!("buddies-broken-{}.json", std::process::id()));
         fs::write(&file, "{ // comment").unwrap();
 
-        assert!(add_hook(&file, "Read", "buddies hook").is_err());
+        assert!(add_hooks(&file, "Read", "buddies hook").is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ // comment");
         fs::remove_file(&file).ok();
     }

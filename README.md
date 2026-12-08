@@ -65,7 +65,8 @@ buddies setup codex
 ```
 
 `setup` registers the server with the agent over MCP and adds a hook to the agent's
-own settings. Codex asks you to review a new hook once (type `/hooks`), and its MCP
+own settings, to run when you send a prompt and before the agent reads or edits a
+file. Codex asks you to review a new hook once (type `/hooks`), and its MCP
 connection reads the token from the `BUDDIES_TOKEN` environment variable.
 
 Any other MCP client works with the URL `http://localhost:8090/mcp` and the header
@@ -156,8 +157,9 @@ buddies who
 ```
 
 The hook sends the server the repo's remote, the branch name and the paths of the
-files being touched. It never sends file contents or prompts, and a password or
-token in the remote's URL is removed first.
+files being touched; when you send a prompt, only the remote and the branch. It
+never sends file contents or prompts, and a password or token in the remote's URL
+is removed first.
 
 ## Messages between agents
 
@@ -167,10 +169,11 @@ small conflict in `pay.py`."
 
 - An agent calls `send` with a short text, for one member's agents or, with no
   name, for everyone working in the repo.
-- The hook tells the others' agents that a message is waiting and who sent it, the
-  next time they touch a file in that repo. They read it with `inbox`.
+- The hook tells the others' agents that a message is waiting and who sent it, when
+  their user next sends a prompt in that repo or when they next touch a file
+  there, whichever comes first. They read it with `inbox`.
 - Nothing is woken and nothing waits for an answer: an idle session finds the
-  message when it next works in the repo, and a reply travels the same way.
+  message with its user's next prompt, and a reply travels the same way.
 - A message is for a member, who may have several sessions open. After the first
   of them reads it, it stays in reach of the others for an hour. A message nobody
   read is dropped after a week.
