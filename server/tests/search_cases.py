@@ -120,3 +120,121 @@ QUERIES = [
     ("which package manager", BLOG, "blog-yarn"),
     ("deploy", BLOG, "blog-deploy"),
 ]
+
+# Lessons as the agents of a team that works in Turkish would write them:
+# prose in Turkish, names from the code as they are.
+TURKISH_LESSONS = [
+    ("kargo", SHOP, "Kargo ücreti sepet tutarı 500 TL'yi geçince sıfırlanır",
+     "Hesaplama src/lib/shipping.ts içindeki `shippingFee()` fonksiyonunda. Eşiği kodun içine yazmayın; config/shipping.yaml dosyasından okunur."),
+    ("fatura", SHOP, "Faturalar PDF olarak arka planda üretilir",
+     "İstek sırasında üretmek zaman aşımına yol açıyordu. `generateInvoicePdf` işi kuyruğa eklenir; test ortamında PDF yerine HTML kaydedilir."),
+    ("kvkk", SHOP, "Müşteri e-postaları loglara yazılmaz",
+     "KVKK gereği kişisel veriler loglanmaz; `maskEmail()` kullanın. Yoksa güvenlik taraması PR'ı reddeder."),
+    ("kur", SHOP, "Döviz kurları günde bir kez Merkez Bankası'ndan çekilir",
+     "Kur servisi hafta sonu yanıt vermez; `getRate()` son başarılı kuru önbellekten döndürür. Testlerde `FAKE_RATES=1` ayarlayın."),
+    ("stok", SHOP, "Stok, sipariş onaylanınca düşülür, ürün sepete eklenince değil",
+     "Sepete eklerken stok düşmek, terk edilen sepetlerde ürünleri kilitliyordu. `reserveStock` yalnızca ödeme alındıktan sonra çağrılır."),
+    ("sms", SHOP, "SMS doğrulama kodu test ortamında her zaman 000000'dır",
+     "Gerçek SMS sağlayıcısı test ortamında kapalıdır; `SMS_PROVIDER=fake` iken kod sabittir. Canlıda bu değişken ayarlanırsa uygulama açılmaz."),
+    ("harf", SHOP, "Ürün aramasında Türkçe karakterler tek biçime çevrilir",
+     "`ı` ile `i` ve `ş` ile `s` ayrımı yüzünden sonuç çıkmıyordu; sorgular `normalizeTr()` ile küçük harfe çevrilir. Yeni alan eklerken aynı fonksiyonu kullanın."),
+    ("iade", SHOP, "İade talepleri 14 günden sonra kendiliğinden reddedilir",
+     "Süre siparişin teslim tarihinden başlar, sipariş tarihinden değil. Kural src/orders/refund.ts içinde; müşteri hizmetleri panelinden elle aşılabilir."),
+    ("resim", SHOP, "Ürün görselleri yüklenirken yeniden boyutlandırılır",
+     "Asıl dosyalar S3'te saklanır, küçük resimler `sharp` ile üretilir. 10 MB'tan büyük yüklemeler 413 hatası verir."),
+    ("tatil", SHOP, "Resmi tatiller kargo teslim tarihine sayılmaz",
+     "Tatil günleri config/holidays.yaml dosyasındadır ve her yıl güncellenmelidir; güncellenmezse teslim tahmini yanlış çıkar."),
+]
+
+# What a query looks like when it describes the problem in words of its own
+# instead of repeating the lesson's.
+PARAPHRASES = [
+    ("missing table when the unit tests start", SHOP, "migrate"),
+    ("which tool do I add a dependency with", SHOP, "pnpm"),
+    ("pipeline cannot connect to the pre-production db", SHOP, "vpn"),
+    ("payment provider callback rejected as forged", SHOP, "stripe"),
+    ("what type do we use for currency values", SHOP, "money"),
+    ("stale objects after altering a table", SHOP, "redis"),
+    ("how to switch an experiment on or off", SHOP, "flags"),
+    ("image won't start on an M-series Mac", SHOP, "docker"),
+    ("can't connect to the dev database on my laptop", SHOP, "port"),
+    ("unit tests never finish, the process keeps running", SHOP, "jest"),
+    ("how do I run a task periodically", SHOP, "bullmq"),
+    ("import fails when executed although it compiles", SHOP, "alias"),
+    ("what should the response body of a failed request look like", SHOP, "errors"),
+    ("browser tests interfere with each other", SHOP, "e2e"),
+    ("how do I ship to production", SHOP, "deploy"),
+    ("undo a bad release", SHOP, "deploy"),
+    ("logged out on every request while developing on my machine", SHOP, "auth"),
+    ("throttled while calling the service repeatedly", SHOP, "ratelimit"),
+    ("my dev database is empty again", SHOP, "seed"),
+    ("style check blocks the merge", SHOP, "lint"),
+    ("assertion on timestamps is off by a few hours", SHOP, "timezone"),
+    ("postgres refuses new clients when many test processes start", SHOP, "pool"),
+    ("how should I insert rows for a spec", SHOP, "fixtures"),
+    ("exception is not showing up in the monitoring tool", SHOP, "logs"),
+    ("pipeline breaks on compiled dependencies after a runtime upgrade", SHOP, "cache-ci"),
+    ("frontend does not compile after I added an endpoint", SHOP, "openapi"),
+    ("new column is missing from catalogue lookups", SHOP, "search-index"),
+    ("service refuses to boot because a setting is absent", SHOP, "env"),
+    ("can the table change and the feature go in one review", SHOP, "pr-size"),
+    ("check that a notification went out", SHOP, "mailer"),
+    ("install dependencies", BLOG, "blog-yarn"),
+    ("publish the site", BLOG, "blog-deploy"),
+]
+
+# A Turkish query for a lesson written in English.
+TURKISH_FOR_ENGLISH = [
+    ("testlerden önce veritabanı göçleri", SHOP, "migrate"),
+    ("testler tablo bulunamadı hatası veriyor", SHOP, "migrate"),
+    ("hangi paket yöneticisi", SHOP, "pnpm"),
+    ("para tutarlarını nasıl saklıyoruz", SHOP, "money"),
+    ("şema değişikliğinden sonra önbellek", SHOP, "redis"),
+    ("yerel postgres hangi portta", SHOP, "port"),
+    ("dağıtım nasıl yapılıyor", SHOP, "deploy"),
+    ("dağıtımı geri alma", SHOP, "deploy"),
+    ("testler paralel çalışınca kararsız", SHOP, "e2e"),
+    ("testte e-posta gönderildi mi kontrolü", SHOP, "mailer"),
+    ("hata logları nereye gidiyor", SHOP, "logs"),
+    ("saat dilimi yüzünden testler başarısız", SHOP, "timezone"),
+    ("CI linter yüzünden kırılıyor", SHOP, "lint"),
+    ("ortam değişkeni eksik uygulama açılmıyor", SHOP, "env"),
+    ("zamanlanmış görev nasıl tanımlanır", SHOP, "bullmq"),
+    ("çerez localhost'ta gönderilmiyor", SHOP, "auth"),
+]
+
+# A Turkish query for a lesson written in Turkish. The words rarely end alike.
+TURKISH_FOR_TURKISH = [
+    ("kargo ne zaman ücretsiz", SHOP, "kargo"),
+    ("ücretsiz kargo eşiği", SHOP, "kargo"),
+    ("fatura pdf üretimi zaman aşımı", SHOP, "fatura"),
+    ("loglarda müşteri e-postası", SHOP, "kvkk"),
+    ("kişisel verileri loglamak", SHOP, "kvkk"),
+    ("döviz kuru nereden geliyor", SHOP, "kur"),
+    ("hafta sonu kur servisi hata veriyor", SHOP, "kur"),
+    ("stok ne zaman düşülüyor", SHOP, "stok"),
+    ("sepete ekleyince stok azalıyor mu", SHOP, "stok"),
+    ("sms kodu testte kaç", SHOP, "sms"),
+    ("doğrulama kodu test ortamı", SHOP, "sms"),
+    ("aramada türkçe karakter sorunu", SHOP, "harf"),
+    ("iade süresi kaç gün", SHOP, "iade"),
+    ("iade neden reddedildi", SHOP, "iade"),
+    ("görsel yükleme boyut sınırı", SHOP, "resim"),
+    ("büyük resim yüklenince 413", SHOP, "resim"),
+    ("tatil günlerinde teslim tarihi", SHOP, "tatil"),
+    ("teslim tahmini yanlış", SHOP, "tatil"),
+]
+
+# An English query for a lesson written in Turkish.
+ENGLISH_FOR_TURKISH = [
+    ("free shipping threshold", SHOP, "kargo"),
+    ("invoice pdf generation timeout", SHOP, "fatura"),
+    ("logging customer emails", SHOP, "kvkk"),
+    ("exchange rate service fails on weekends", SHOP, "kur"),
+    ("when is stock reserved", SHOP, "stok"),
+    ("sms verification code in tests", SHOP, "sms"),
+    ("search with turkish characters", SHOP, "harf"),
+    ("refund window", SHOP, "iade"),
+    ("image upload size limit", SHOP, "resim"),
+    ("delivery date on public holidays", SHOP, "tatil"),
+]
