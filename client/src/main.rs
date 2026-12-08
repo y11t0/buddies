@@ -6,6 +6,7 @@ mod setup;
 mod ui;
 
 use std::io::{self, BufRead, IsTerminal};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use serde_json::json;
 
 use crate::api::Server;
 use crate::config::Config;
+use crate::repo::Repo;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -35,6 +37,8 @@ enum Command {
     },
     /// Check the server and who you are signed in as.
     Status,
+    /// See what agents are working on in this repo right now.
+    Who,
     /// Connect a coding agent: add the hook and register the MCP server.
     Setup { agent: setup::Agent },
     /// Run by an agent's hook, with the hook event on standard input.
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
         }
         Some(Command::Login { server }) => login(server),
         Some(Command::Status) => status(),
+        Some(Command::Who) => who(),
         Some(Command::Setup { agent }) => connect(agent),
         Some(Command::Hook) => {
             hook::run();
@@ -110,6 +115,58 @@ fn status() -> ExitCode {
             print!("{}", ui::ok(&up));
             fail("the saved token was not accepted", "Run: buddies login")
         }
+    }
+}
+
+fn who() -> ExitCode {
+    let repo = match Repo::around(Path::new(".")) {
+        Ok(repo) => repo,
+        Err(error) => return fail("this is not a git repo with an origin", &error.to_string()),
+    };
+    let config = Config::load();
+    let work = match Server::new(&config, TIMEOUT).working(&repo.remote) {
+        Ok(work) => work,
+        Err(ureq::Error::StatusCode(401)) => {
+            return fail("you are not signed in", "Run: buddies login");
+        }
+        Err(error) => {
+            return fail(
+                &format!("cannot ask {}", config.server()),
+                &error.to_string(),
+            );
+        }
+    };
+    if work.is_empty() {
+        print!(
+            "{}",
+            ui::entry("No agent is working in this repo right now.", &[])
+        );
+    }
+    for each in work {
+        let name = if each.yours { "you" } else { &each.member };
+        let title = format!("{name} · {}", ui::ago(each.minutes));
+        let doing = match (each.summary, each.branch) {
+            (Some(summary), _) => format!("working on: {summary}"),
+            (None, Some(branch)) if !branch.is_empty() => format!("changing files on {branch}"),
+            _ => "changing files".to_string(),
+        };
+        print!("{}", ui::entry(&title, &[doing, listed(&each.paths)]));
+    }
+    ExitCode::SUCCESS
+}
+
+/// The first few paths, and how many more there are.
+fn listed(paths: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let shown = paths
+        .iter()
+        .take(SHOWN)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    match paths.len().saturating_sub(SHOWN) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
     }
 }
 

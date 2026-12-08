@@ -18,6 +18,9 @@ Early development. What works today:
 - `search`: any teammate's agent finds the current lessons for that repo.
 - Delivery: before an agent reads or edits a file, it is given the lessons recorded
   about that file, without having to search. Works in Claude Code and Codex.
+- Who is working on what: an agent says what it is about to do, the hook reports the
+  files agents change, and an agent that touches the same files is told before it
+  edits. `buddies who` shows the same to people.
 - Corrections: a new lesson can replace an old one. Lessons are never edited or
   deleted; the replaced one simply stops being returned.
 - Teams: a repo can be given to one or more teams, and only their members can use
@@ -80,11 +83,35 @@ Codex reads files through shell commands, which do not say which file they are
 about, so in Codex lessons arrive when it edits a file. Cursor and other clients
 can use the MCP tools; hook delivery for them is not there yet.
 
+## Who is working on what
+
+Agents on different machines cannot overwrite each other's files, but they can do
+the same task twice, or change the same code in ways that only clash when the
+branches are merged. Buddies makes that visible while it is still cheap:
+
+- When an agent starts a task it calls `claim` with one sentence about the task and
+  the files it expects to change, and is shown what the others are doing.
+- The hook reports each file an agent edits, with the branch it is on.
+- An agent that reads or edits a file someone else is working on is told who, what
+  and on which branch, once per session, before the tool runs. Your own agent in a
+  second checkout on another branch counts as someone else.
+
+Nothing is locked and nothing has to be released: work stops being shown four hours
+after it was said or last seen. To see it yourself, run this inside the repo:
+
+```sh
+buddies who
+```
+
+The hook sends the server the repo's remote, the branch name and the paths of the
+files being touched. It never sends file contents or prompts.
+
 ## Teams
 
 One server can serve several teams. A repo that no team was given is open to every
 member. Once a repo is given to a team, only the teams it was given to can search
-and record its lessons, so a repo given to two teams is memory they share.
+and record its lessons and see who is working in it, so a repo given to two teams
+is memory they share.
 
 ```sh
 buddies-server team add backend

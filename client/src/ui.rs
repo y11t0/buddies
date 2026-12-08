@@ -53,6 +53,15 @@ pub fn fail(message: &str, hint: &str) -> String {
     )
 }
 
+/// A bold title with dim lines under it.
+pub fn entry(title: &str, lines: &[String]) -> String {
+    let mut out = format!("\n  {}\n", paint(BOLD, title));
+    for line in lines {
+        out.push_str(&format!("    {}\n", paint(DIM, line)));
+    }
+    out
+}
+
 /// How long ago something happened, to the precision anyone needs.
 pub fn ago(minutes: u64) -> String {
     match minutes {

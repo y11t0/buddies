@@ -65,6 +65,11 @@ pub struct Work {
     pub minutes: u64,
 }
 
+#[derive(Deserialize)]
+struct Working {
+    work: Vec<Work>,
+}
+
 impl Server {
     pub fn new(config: &Config, timeout: Duration) -> Server {
         let agent = Agent::config_builder()
@@ -93,6 +98,14 @@ impl Server {
         let request = self.agent.post(format!("{}/touch", self.url));
         let request = request.header("Authorization", self.bearer());
         request.send_json(ask)?.body_mut().read_json()
+    }
+
+    pub fn working(&self, repo: &str) -> Result<Vec<Work>, ureq::Error> {
+        let request = self.agent.get(format!("{}/working", self.url));
+        let request = request.query("repo", repo);
+        let request = request.header("Authorization", self.bearer());
+        let found: Working = request.call()?.body_mut().read_json()?;
+        Ok(found.work)
     }
 
     fn bearer(&self) -> String {
