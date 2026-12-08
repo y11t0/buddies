@@ -24,6 +24,7 @@ class Member(BaseModel):
     name: str
     scopes: list[str]
     teams: list[str] = []
+    blocked: bool = False
 
 
 class Team(BaseModel):
@@ -55,6 +56,10 @@ class Record(NewRecord):
     team: str | None = Field(
         default=None, description="Empty for a lesson about this repo; otherwise the team it holds for, or `everyone`."
     )
+    confirmed_by: list[str] = Field(
+        default=[],
+        description="The members other than the author who confirmed it. Empty means nobody has checked it yet.",
+    )
 
 
 class Work(BaseModel):
@@ -63,7 +68,10 @@ class Work(BaseModel):
     id: UUID
     member: str
     yours: bool = Field(description="True when it is your own user's work, from another session.")
-    summary: str | None = Field(description="What the agent said it is working on; empty for files it was seen changing.")
+    summary: str | None = Field(
+        description="What the agent said it is working on. Empty for files it was seen changing, and wherever a"
+        " teammate's own words are withheld."
+    )
     paths: list[str]
     branch: str | None = Field(description="The branch the files were changed on; empty for work that was only said.")
     minutes: int = Field(description="How many minutes ago it was said, or the files were last changed.")
@@ -86,7 +94,11 @@ class NoAccess(Exception):
 
 
 class Unknown(Exception):
-    """No team or member has this name."""
+    """No team, member or lesson goes by this."""
+
+
+class OwnLesson(Exception):
+    """A member tried to confirm a lesson their own agent wrote."""
 
 
 class TooMany(Exception):

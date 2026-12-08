@@ -3,7 +3,10 @@ create table members (
     name text not null unique,
     token_hash bytea not null unique,
     scopes text[] not null,
-    created_at timestamptz not null default now()
+    created_at timestamptz not null default now(),
+    -- Set to stop a member whose agent or token went wrong: the token is
+    -- refused and nothing they wrote is served until it is cleared.
+    blocked_at timestamptz
 );
 
 create table repos (
@@ -36,9 +39,8 @@ create table team_repos (
 
 -- Lessons are append-only. A lesson is about one repo, or holds across one
 -- team's work, or with neither set holds for everyone; `scope_id` names that
--- one place. A lesson is replaced by a newer row pointing at it: the unique
--- constraint lets exactly one row replace it, and the composite foreign key
--- keeps the replacement in the same place.
+-- one place. A lesson is replaced by a newer row pointing at it, and the
+-- composite foreign key keeps the replacement in the same place.
 create table records (
     id uuid primary key default uuidv7(),
     repo_id uuid references repos,
@@ -49,7 +51,7 @@ create table records (
     detail text not null,
     paths text[] not null,
     evidence text,
-    supersedes_id uuid unique,
+    supersedes_id uuid,
     created_at timestamptz not null default now(),
     search tsvector not null,
     scope_id uuid generated always as
@@ -60,6 +62,7 @@ create table records (
 );
 
 create index records_search on records using gin (search);
+create index records_replacing on records (supersedes_id);
 
 create function forbid_change() returns trigger language plpgsql as $$
 begin
@@ -68,6 +71,34 @@ end $$;
 
 create trigger records_append_only before update or delete on records
     for each row execute function forbid_change();
+
+-- A lesson is its author's word alone until another member confirms it. Only
+-- then is it given to other agents unasked, and only then does it hide the
+-- lesson it replaces: one agent gone wrong cannot speak to the others alone.
+create table confirmations (
+    record_id uuid not null references records,
+    member_id uuid not null references members,
+    at timestamptz not null default now(),
+    primary key (record_id, member_id)
+);
+
+-- Whoever runs the server can take a lesson out of circulation without deleting it.
+create table withdrawals (
+    record_id uuid primary key references records,
+    at timestamptz not null default now()
+);
+
+-- The lessons that count: not withdrawn, and written by a member who is not
+-- blocked. `confirmed_by` names the members, not blocked either, who confirmed each.
+create view live_records as
+select r.*,
+       array(select by.name from confirmations c join members by on by.id = c.member_id
+             where c.record_id = r.id and by.blocked_at is null
+             order by c.at) as confirmed_by
+from records r
+join members m on m.id = r.author_id
+where m.blocked_at is null
+  and not exists (select from withdrawals w where w.record_id = r.id);
 
 -- What members' agents are doing right now, in two tables. Both are advisory
 -- and short-lived: a row counts for a few hours after it was written, and

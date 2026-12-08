@@ -59,12 +59,14 @@ async def test_claimed_work_is_reported_to_agents_touching_its_files(
     grace = await enroll("grace")
     await work.claim(conn, grace, SHOP, "Move payment amounts to integer cents", ["src/billing/"])
 
-    [found] = await near(conn, ada, "main", PAY)
+    [found] = await near(conn, ada, "main", PAY, "README.md")
 
-    assert (found.member, found.summary, found.paths) == ("grace", "Move payment amounts to integer cents", ["src/billing/"])
-    assert found.branch is None
+    # Only the fact that she said it is passed on, about the reader's own file.
+    assert (found.member, found.summary, found.paths, found.branch) == ("grace", None, [PAY], None)
     assert await near(conn, ada, "main", MONEY) == []
     assert await near(conn, grace, "grace/cents", PAY) == []
+    [said] = await work.everyone(conn, ada, SHOP)
+    assert (said.summary, said.paths) == ("Move payment amounts to integer cents", ["src/billing/"])
 
 
 @pytest.mark.anyio
@@ -122,7 +124,7 @@ def test_an_edit_is_noted_and_the_next_agent_is_told(http: TestClient, signed: S
     edit = {"repo": SHOP, "branch": "grace/cents", "files": [PAY], "editing": True}
     read = {"repo": SHOP, "branch": "main", "files": [PAY]}
 
-    assert http.post("/touch", json=edit, headers=grace).json() == {"lessons": [], "work": []}
+    assert http.post("/touch", json=edit, headers=grace).json() == {"lessons": [], "waiting": [], "work": []}
     told = http.post("/touch", json=read, headers=ada).json()["work"]
 
     assert [(each["member"], each["branch"], each["paths"]) for each in told] == [("grace", "grace/cents", [PAY])]

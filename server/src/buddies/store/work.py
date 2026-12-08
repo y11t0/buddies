@@ -51,7 +51,7 @@ from (
 ) w
 join members m on m.id = w.member_id
 join repos p on p.id = w.repo_id
-where p.remote = %(remote)s and w.at > now() - %(live)s
+where p.remote = %(remote)s and w.at > now() - %(live)s and m.blocked_at is null
 order by w.at desc, w.id desc
 """
 
@@ -84,25 +84,25 @@ async def everyone(conn: AsyncConnection, reader: Member, remote: str) -> list[W
 async def near(
     conn: AsyncConnection, reader: Member, remote: str, branch: str, files: list[str], seen: list[UUID], limit: int
 ) -> list[Work]:
-    """Live work that touches these files, leaving out what the reader's session was already told.
+    """Live work that touches these files, as it may be put in front of the reader's agent unasked.
 
-    The reader's own work counts only as files changed on another branch: a
-    second checkout of theirs collides with this one like anybody else's.
+    What a member said they are doing is their word alone, so only the fact
+    that they said it is passed on, about the reader's own files: `summary` is
+    empty and `paths` are the files asked about. The reader's own work counts
+    only as files changed on another branch, where a second checkout of theirs
+    collides with this one like anybody else's.
     """
-    found = [
-        work
-        for work in await _live(conn, reader, remote)
-        if work.id not in seen
-        and not (work.yours and (work.summary or work.branch == branch))
-        and _touches(work, files)
-    ]
+    found = []
+    for work in await _live(conn, reader, remote):
+        if work.id in seen or (work.yours and (work.summary or work.branch == branch)):
+            continue
+        if work.summary is None:
+            touched = [file for file in files if file == work.paths[0]]
+        else:
+            touched = [file for file in files if any(covers(entry, file) for entry in work.paths)]
+        if touched:
+            found.append(work.model_copy(update={"summary": None, "paths": touched}))
     return found[:limit]
-
-
-def _touches(work: Work, files: list[str]) -> bool:
-    if work.summary is None:
-        return work.paths[0] in files
-    return any(covers(entry, file) for entry in work.paths for file in files)
 
 
 async def _live(conn: AsyncConnection, reader: Member, remote: str) -> list[Work]:

@@ -1,4 +1,4 @@
-"""Plain HTTP endpoints for the `buddies` client, which calls them from agent hooks."""
+"""Plain HTTP endpoints for the `buddies` client, which calls them from agent hooks and for people."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,19 +14,24 @@ from starlette.responses import JSONResponse
 
 from buddies.auth import require
 from buddies.core.identity import normalize_remote
-from buddies.core.models import READ, WRITE, NoAccess, Path, TooMany
+from buddies.core.models import READ, WRITE, NoAccess, NotYourTeam, OwnLesson, Path, TooMany, Unknown
 from buddies.core.text import Line
 from buddies.store import records, work
 
 
 class Touch(BaseModel):
-    """The files an agent is about to read or edit, and what its session was already told."""
+    """The files an agent is about to read or edit, and what its session was already given or pointed to."""
 
     repo: str
     branch: Annotated[Line, Field(max_length=200, pattern=r"^\S*$")] = ""
     files: list[Path] = Field(min_length=1, max_length=50)
     editing: bool = False
     seen: list[UUID] = Field(default=[], max_length=500)
+    noted: list[UUID] = Field(default=[], max_length=500)
+
+
+class Confirm(BaseModel):
+    id: UUID
 
 
 def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
@@ -37,7 +42,11 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
 
     @mcp.custom_route("/touch", methods=["POST"])
     async def touch(request: Request) -> JSONResponse:
-        """Lessons about the files and teammates' work on them; an edit is also noted for the others."""
+        """What an agent's hook may put in front of the model: confirmed lessons and facts about others' work.
+
+        Lessons that only their author stands behind are counted, not given. An
+        edit is also noted, so that the others can be told in turn.
+        """
         member = require(READ)
         with _refusals():
             ask = Touch.model_validate_json(await request.body())
@@ -45,9 +54,11 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
             async with pool.connection() as conn:
                 if ask.editing and WRITE in member.scopes:
                     await work.edited(conn, member, remote, ask.branch, ask.files)
-                lessons = await records.anchored(conn, member, remote, ask.files, ask.seen, limit=3)
+                found = await records.about(conn, member, remote, ask.files)
                 others = await work.near(conn, member, remote, ask.branch, ask.files, ask.seen, limit=5)
-        return JSONResponse({"lessons": _plain(lessons), "work": _plain(others)})
+        lessons = [lesson for lesson in found.given if lesson.id not in ask.seen][:3]
+        waiting = [str(lesson.id) for lesson in found.waiting if lesson.id not in ask.noted]
+        return JSONResponse({"lessons": _plain(lessons), "waiting": waiting, "work": _plain(others)})
 
     @mcp.custom_route("/working", methods=["GET"])
     async def working(request: Request) -> JSONResponse:
@@ -57,6 +68,25 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
             async with pool.connection() as conn:
                 found = await work.everyone(conn, member, remote)
         return JSONResponse({"work": _plain(found)})
+
+    @mcp.custom_route("/pending", methods=["GET"])
+    async def pending(request: Request) -> JSONResponse:
+        """The repo's lessons that are waiting for a member other than their author, for a person to read."""
+        member = require(READ)
+        with _refusals():
+            remote = normalize_remote(request.query_params.get("repo", ""))
+            async with pool.connection() as conn:
+                found = await records.about(conn, member, remote, None)
+        return JSONResponse({"lessons": _plain(found.waiting)})
+
+    @mcp.custom_route("/confirm", methods=["POST"])
+    async def confirm(request: Request) -> JSONResponse:
+        member = require(WRITE)
+        with _refusals():
+            ask = Confirm.model_validate_json(await request.body())
+            async with pool.connection() as conn:
+                lesson = await records.confirm(conn, member, ask.id)
+        return JSONResponse({"lesson": lesson.model_dump(mode="json")})
 
 
 def _plain(models: list[BaseModel]) -> list[dict]:
@@ -71,5 +101,11 @@ def _refusals() -> Iterator[None]:
         raise HTTPException(422, str(error)) from None
     except NoAccess as error:
         raise HTTPException(403, f"this repo is limited to: {', '.join(error.teams)}") from None
+    except NotYourTeam as error:
+        raise HTTPException(403, f"this lesson belongs to the team {error}") from None
+    except Unknown as error:
+        raise HTTPException(404, f"there is no {error}") from None
+    except OwnLesson:
+        raise HTTPException(409, "your own agent wrote this lesson; it takes another member to confirm it") from None
     except TooMany as error:
         raise HTTPException(429, f"one member may do this {error.limit} times an hour") from None

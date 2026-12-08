@@ -8,6 +8,7 @@ from buddies.core.models import Member, TooMany
 HOURLY = {
     "records": ("author_id", "created_at", 30),
     "claims": ("member_id", "created_at", 30),
+    "confirmations": ("member_id", "at", 60),
 }
 
 

@@ -51,16 +51,6 @@ async def test_a_newer_lesson_hides_the_one_it_replaces(conn: AsyncConnection, a
     assert found[0].supersedes == old.id
 
 
-async def test_a_lesson_can_be_replaced_only_once(conn: AsyncConnection, ada: Member) -> None:
-    old = await records.remember(conn, ada, SHOP, lesson("Deploys go through Jenkins"))
-    await records.remember(conn, ada, SHOP, lesson("Deploys go through GitHub Actions", supersedes=old.id))
-
-    with pytest.raises(CannotSupersede):
-        await records.remember(conn, ada, SHOP, lesson("Deploys go through Argo", supersedes=old.id))
-
-    assert len(await records.search(conn, ada, SHOP, "deploys", limit=3)) == 1
-
-
 async def test_a_lesson_cannot_replace_one_from_another_repo(conn: AsyncConnection, ada: Member) -> None:
     elsewhere = await records.remember(conn, ada, BLOG, lesson("Deploys go through Jenkins"))
 

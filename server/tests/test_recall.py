@@ -40,15 +40,14 @@ def test_a_path_entry_leaves_other_files_alone(entry: str) -> None:
 
 
 @pytest.mark.anyio
-async def test_lessons_about_a_file_are_given_once_newest_first(conn: AsyncConnection, ada: Member) -> None:
+async def test_lessons_about_a_file_are_given_newest_first(conn: AsyncConnection, ada: Member) -> None:
     old = await records.remember(conn, ada, SHOP, lesson("Verify the signature on raw bytes", HANDLER))
     new = await records.remember(conn, ada, SHOP, lesson("Webhooks are retried for three days", "src/api/webhooks/"))
     await records.remember(conn, ada, SHOP, lesson("Money is stored as integer cents", "src/lib/money.ts"))
     await records.remember(conn, ada, SHOP, lesson("Use pnpm, not npm"))
 
-    assert await records.anchored(conn, ada, SHOP, [HANDLER], seen=[], limit=3) == [new, old]
-    assert await records.anchored(conn, ada, SHOP, [HANDLER], seen=[new.id], limit=3) == [old]
-    assert await records.anchored(conn, ada, SHOP, ["README.md"], seen=[], limit=3) == []
+    assert (await records.about(conn, ada, SHOP, [HANDLER])).given == [new, old]
+    assert (await records.about(conn, ada, SHOP, ["README.md"])).given == []
 
 
 @pytest.mark.anyio
@@ -58,7 +57,7 @@ async def test_a_replaced_lesson_is_not_given(conn: AsyncConnection, ada: Member
         conn, ada, SHOP, lesson("Verify the signature on raw bytes", HANDLER, supersedes=old.id)
     )
 
-    assert await records.anchored(conn, ada, SHOP, [HANDLER], seen=[], limit=3) == [new]
+    assert (await records.about(conn, ada, SHOP, [HANDLER])).given == [new]
 
 
 @pytest.mark.anyio
@@ -68,7 +67,7 @@ async def test_lessons_of_a_repo_given_to_other_teams_are_withheld(conn: AsyncCo
     grace = await enroll("grace")
 
     with pytest.raises(NoAccess):
-        await records.anchored(conn, grace, SHOP, [HANDLER], seen=[], limit=3)
+        await records.about(conn, grace, SHOP, [HANDLER])
 
 
 @pytest.fixture

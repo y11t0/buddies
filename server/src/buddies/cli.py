@@ -1,12 +1,14 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 from cyclopts import App
 from psycopg import AsyncConnection, OperationalError
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.errors import UniqueViolation
 from rich.console import Console
+from rich.markup import escape
 from rich.padding import Padding
 from rich.table import Table
 
@@ -16,7 +18,7 @@ from buddies.banner import banner
 from buddies.config import Settings
 from buddies.core.identity import normalize_grant
 from buddies.core.models import EVERYONE, READ, WRITE, Unknown
-from buddies.store import members, teams
+from buddies.store import members, records, teams
 from buddies.store.schema import migrate
 
 app = App(
@@ -26,8 +28,10 @@ app = App(
 )
 member = App(name="member", help="Manage the people whose agents may connect.")
 team = App(name="team", help="Group members into teams and give repos to them.")
+lesson = App(name="lesson", help="Look over what agents recorded and take lessons out of circulation.")
 app.command(member)
 app.command(team)
+app.command(lesson)
 
 console = Console(highlight=False)
 
@@ -92,8 +96,97 @@ def member_list() -> None:
     """Show every member, their teams and what their token may do."""
     table = _table("name", "teams", "access")
     for person in _run(members.all):
-        table.add_row(person.name, ", ".join(person.teams), "read, write" if WRITE in person.scopes else "read")
+        access = "[red]blocked" if person.blocked else "read, write" if WRITE in person.scopes else "read"
+        table.add_row(person.name, ", ".join(person.teams), access)
     console.print(Padding(table if table.row_count else "[dim]no members yet", (1, 2), expand=False))
+
+
+@member.command
+def block(name: str) -> None:
+    """Stop a member whose agent or token went wrong.
+
+    Their token is refused at once, and nothing they wrote is served: lessons,
+    confirmations, claimed work. Lessons theirs had replaced count again.
+    Nothing is deleted; `member unblock` brings it all back.
+    """
+    _run(lambda conn: members.block(conn, name))
+    _done(f"[bold]{name}[/] is blocked")
+    console.print(f"  [dim]See what they wrote with[/] buddies-server lesson list --by {name}\n")
+
+
+@member.command
+def unblock(name: str) -> None:
+    """Let a blocked member back in, with everything they wrote."""
+    _run(lambda conn: members.unblock(conn, name))
+    _done(f"[bold]{name}[/] is no longer blocked")
+
+
+@lesson.command(name="list")
+def lesson_list(*, by: str | None = None, limit: int = 30) -> None:
+    """Show the newest lessons and what became of each.
+
+    Parameters
+    ----------
+    by
+        Only the lessons this member's agents wrote.
+    limit
+        How many to show.
+    """
+    found = _run(lambda conn: records.every(conn, by, limit))
+    for row in found:
+        if row["withdrawn"]:
+            state = "[red]withdrawn"
+        elif row["blocked"]:
+            state = "[red]author blocked"
+        elif row["confirmed_by"]:
+            state = f"[green]confirmed by {', '.join(row['confirmed_by'])}"
+        else:
+            state = "[yellow]unconfirmed"
+        console.print(f"\n  [bold]{row['id']}[/]  {state}")
+        console.print(f"    {escape(row['summary'])}", soft_wrap=True)
+        console.print(f"    [dim]by {row['author']} on {row['created_at']:%Y-%m-%d %H:%M} · {escape(row['place'])}")
+    console.print("" if found else "\n  [dim]no lessons\n")
+
+
+@lesson.command
+def withdraw(*ids: UUID, by: str | None = None) -> None:
+    """Take lessons out of circulation without deleting them.
+
+    A withdrawn lesson is no longer found or given to agents, and a lesson it
+    had replaced counts again. `lesson restore` undoes it.
+
+    Parameters
+    ----------
+    ids
+        The lessons to withdraw.
+    by
+        Withdraw every lesson this member's agents wrote instead.
+    """
+    if bool(ids) == bool(by):
+        _fail("give the ids of the lessons to withdraw, or [bold]--by NAME[/] for all of a member's")
+
+    async def each(conn: AsyncConnection) -> int:
+        chosen = ids or [row["id"] for row in await records.every(conn, by, limit=None) if not row["withdrawn"]]
+        for id in chosen:
+            await records.withdraw(conn, id)
+        return len(chosen)
+
+    _done(f"{_run(each)} withdrawn")
+
+
+@lesson.command
+def restore(*ids: UUID) -> None:
+    """Put withdrawn lessons back."""
+
+    if not ids:
+        _fail("give the ids of the lessons to restore")
+
+    async def each(conn: AsyncConnection) -> None:
+        for id in ids:
+            await records.restore(conn, id)
+
+    _run(each)
+    _done(f"{len(ids)} restored")
 
 
 @team.command(name="add")
