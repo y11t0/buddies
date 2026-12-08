@@ -26,3 +26,8 @@ def normalize_remote(remote: str) -> str:
     if not host or not path:
         raise ValueError(f"not a git remote: {remote!r}")
     return f"{host.lower()}/{path}"
+
+
+def normalize_grant(repo: str) -> str:
+    """What a team can be given: one repo, or with a trailing `/` every repo below an owner."""
+    return normalize_remote(repo) + "/" if repo.strip().endswith("/") else normalize_remote(repo)

@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 from cyclopts import App
@@ -14,8 +14,9 @@ from buddies import __version__
 from buddies.app import create_app
 from buddies.banner import banner
 from buddies.config import Settings
-from buddies.core.models import READ, WRITE, Member
-from buddies.store import members
+from buddies.core.identity import normalize_grant
+from buddies.core.models import READ, WRITE, Unknown
+from buddies.store import members, teams
 from buddies.store.schema import migrate
 
 app = App(
@@ -24,7 +25,9 @@ app = App(
     version=__version__,
 )
 member = App(name="member", help="Manage the people whose agents may connect.")
+team = App(name="team", help="Group members into teams and give repos to them.")
 app.command(member)
+app.command(team)
 
 console = Console(highlight=False)
 
@@ -58,37 +61,96 @@ def serve() -> None:
     )
 
 
-@member.command
-def add(name: str, *, read_only: bool = False) -> None:
+@member.command(name="add")
+def member_add(name: str, *, team: tuple[str, ...] = (), read_only: bool = False) -> None:
     """Create a member and print their token.
 
     Parameters
     ----------
     name
         Who the token belongs to. Shown as the author of the lessons their agents record.
+    team
+        A team to put them in. Repeat it for several.
     read_only
         Issue a token that can search but not record.
     """
-    scopes = [READ] if read_only else [READ, WRITE]
-    try:
-        token = asyncio.run(_add(Settings(), name, scopes))
-    except UniqueViolation:
-        _fail(f"a member named [bold]{name}[/] already exists")
-    console.print(f"\n  [green]✓[/] member [bold]{name}[/] created\n")
+
+    async def create(conn: AsyncConnection) -> str:
+        token = await members.add(conn, name, [READ] if read_only else [READ, WRITE])
+        for each in team:
+            await teams.join(conn, each, name)
+        return token
+
+    token = _run(create, taken=f"a member named [bold]{name}[/] already exists")
+    _done(f"member [bold]{name}[/] created")
     console.print(f"  [dim]token[/]   [bold]{token}[/]")
     console.print("  [dim]It is stored only as a digest and cannot be shown again.\n")
 
 
 @member.command(name="list")
-def list_() -> None:
-    """Show every member and what their token may do."""
-    people = asyncio.run(_list(Settings()))
-    table = Table(box=None, pad_edge=False, padding=(0, 3), header_style="dim")
-    table.add_column("name")
-    table.add_column("access")
-    for person in people:
-        table.add_row(person.name, "read, write" if WRITE in person.scopes else "read")
-    console.print(Padding(table if people else "[dim]no members yet", (1, 2), expand=False))
+def member_list() -> None:
+    """Show every member, their teams and what their token may do."""
+    table = _table("name", "teams", "access")
+    for person in _run(members.all):
+        table.add_row(person.name, ", ".join(person.teams), "read, write" if WRITE in person.scopes else "read")
+    console.print(Padding(table if table.row_count else "[dim]no members yet", (1, 2), expand=False))
+
+
+@team.command(name="add")
+def team_add(name: str) -> None:
+    """Create a team."""
+    _run(lambda conn: teams.add(conn, name), taken=f"a team named [bold]{name}[/] already exists")
+    _done(f"team [bold]{name}[/] created")
+
+
+@team.command(name="list")
+def team_list() -> None:
+    """Show every team with its members and the repos it was given."""
+    table = _table("name", "members", "repos")
+    for each in _run(teams.all):
+        table.add_row(each.name, ", ".join(each.members), "\n".join(each.repos))
+    console.print(Padding(table if table.row_count else "[dim]no teams yet", (1, 2), expand=False))
+
+
+@team.command
+def join(team: str, member: str) -> None:
+    """Put a member in a team."""
+    _run(lambda conn: teams.join(conn, team, member))
+    _done(f"[bold]{member}[/] is in [bold]{team}[/]")
+
+
+@team.command
+def leave(team: str, member: str) -> None:
+    """Take a member out of a team."""
+    _run(lambda conn: teams.leave(conn, team, member))
+    _done(f"[bold]{member}[/] is no longer in [bold]{team}[/]")
+
+
+@team.command
+def grant(team: str, repo: str) -> None:
+    """Give a repo's memory to a team.
+
+    A repo that no team was given is open to every member. Once it is given,
+    only the teams it was given to can search and record its lessons.
+
+    Parameters
+    ----------
+    team
+        The team to give it to.
+    repo
+        A git remote, or an owner ending in `/` (github.com/acme/) for every repo below it.
+    """
+    repo = _grant(repo)
+    _run(lambda conn: teams.grant(conn, team, repo))
+    _done(f"[bold]{team}[/] has [bold]{repo}[/]")
+
+
+@team.command
+def revoke(team: str, repo: str) -> None:
+    """Take a repo's memory back from a team."""
+    repo = _grant(repo)
+    _run(lambda conn: teams.revoke(conn, team, repo))
+    _done(f"[bold]{team}[/] no longer has [bold]{repo}[/]")
 
 
 async def _prepare(settings: Settings) -> tuple[list[str], int]:
@@ -96,16 +158,20 @@ async def _prepare(settings: Settings) -> tuple[list[str], int]:
         return await migrate(conn), len(await members.all(conn))
 
 
-async def _add(settings: Settings, name: str, scopes: list[str]) -> str:
-    async with _database(settings) as conn:
-        await migrate(conn)
-        return await members.add(conn, name, scopes)
+def _run[T](work: Callable[[AsyncConnection], Awaitable[T]], taken: str = "that name is taken") -> T:
+    """Do one piece of work on a migrated database; any failure leaves the database as it was."""
 
+    async def go() -> T:
+        async with _database(Settings()) as conn:
+            await migrate(conn)
+            return await work(conn)
 
-async def _list(settings: Settings) -> list[Member]:
-    async with _database(settings) as conn:
-        await migrate(conn)
-        return await members.all(conn)
+    try:
+        return asyncio.run(go())
+    except UniqueViolation:
+        _fail(taken)
+    except Unknown as error:
+        _fail(f"there is no {error}")
 
 
 @asynccontextmanager
@@ -125,6 +191,24 @@ def _describe(database_url: str) -> str:
     """Where the database is, without the password."""
     info = conninfo_to_dict(database_url)
     return f"{info.get('host', 'localhost')}:{info.get('port', 5432)}/{info.get('dbname', '')}"
+
+
+def _grant(repo: str) -> str:
+    try:
+        return normalize_grant(repo)
+    except ValueError:
+        _fail(f"[bold]{repo}[/] is not a git remote or an owner like github.com/acme/")
+
+
+def _table(*columns: str) -> Table:
+    table = Table(box=None, pad_edge=False, padding=(0, 3), header_style="dim")
+    for column in columns:
+        table.add_column(column)
+    return table
+
+
+def _done(message: str) -> None:
+    console.print(f"\n  [green]✓[/] {message}\n")
 
 
 def _fail(message: str) -> None:

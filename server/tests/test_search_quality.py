@@ -21,7 +21,7 @@ async def test_the_right_lesson_comes_first_for_nearly_every_query(conn: AsyncCo
 
     misses = []
     for query, repo, expected in QUERIES:
-        found = [record.id for record in await records.search(conn, repo, query, limit=3)]
+        found = [record.id for record in await records.search(conn, ada, repo, query, limit=3)]
         if found[:1] != [ids[expected]]:
             misses.append(query)
 

@@ -12,6 +12,27 @@ create table repos (
     created_at timestamptz not null default now()
 );
 
+create table teams (
+    id uuid primary key default uuidv7(),
+    name text not null unique,
+    created_at timestamptz not null default now()
+);
+
+create table team_members (
+    team_id uuid not null references teams,
+    member_id uuid not null references members,
+    primary key (team_id, member_id)
+);
+
+-- A repo that no team was given is open to every member. Once a team is given
+-- it, only the teams it was given to can use its memory. `repo` is a
+-- normalized remote, or an owner ending in "/" that covers every repo below it.
+create table team_repos (
+    team_id uuid not null references teams,
+    repo text not null,
+    primary key (team_id, repo)
+);
+
 -- Lessons are append-only. A lesson is replaced by a newer row pointing at it;
 -- the unique constraint lets exactly one row replace it, and the composite
 -- foreign key keeps the replacement inside the same repo.

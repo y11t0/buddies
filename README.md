@@ -18,6 +18,8 @@ Early development. What works today:
 - `search`: any teammate's agent finds the current lessons for that repo.
 - Corrections: a new lesson can replace an old one. Lessons are never edited or
   deleted; the replaced one simply stops being returned.
+- Teams: a repo can be given to one or more teams, and only their members can use
+  its memory.
 - Personal tokens, with a read-only option.
 
 ## Quick start
@@ -41,6 +43,25 @@ the header `Authorization: Bearer <token>`. For Claude Code:
 claude mcp add --transport http buddies http://localhost:8090/mcp \
   --header "Authorization: Bearer <token>"
 ```
+
+## Teams
+
+One server can serve several teams. A repo that no team was given is open to every
+member. Once a repo is given to a team, only the teams it was given to can search
+and record its lessons, so a repo given to two teams is memory they share.
+
+```sh
+buddies-server team add backend
+buddies-server team add mobile
+buddies-server team join backend ada
+buddies-server team grant backend github.com/acme/api
+buddies-server team grant backend github.com/acme/sdk
+buddies-server team grant mobile github.com/acme/sdk
+buddies-server team grant mobile github.com/acme-mobile/
+```
+
+The last line gives `mobile` every repo below that owner. Run these the way
+`member add` is run above; `buddies-server team --help` lists the rest.
 
 ## Layout
 

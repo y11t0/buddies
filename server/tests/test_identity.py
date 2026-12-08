@@ -1,6 +1,6 @@
 import pytest
 
-from buddies.core.identity import hash_token, new_token, normalize_remote
+from buddies.core.identity import hash_token, new_token, normalize_grant, normalize_remote
 
 
 @pytest.mark.parametrize(
@@ -26,6 +26,18 @@ def test_nested_groups_are_kept() -> None:
 def test_text_that_is_not_a_remote_is_rejected(remote: str) -> None:
     with pytest.raises(ValueError):
         normalize_remote(remote)
+
+
+@pytest.mark.parametrize(
+    ("repo", "grant"),
+    [
+        ("git@github.com:acme/shop.git", "github.com/acme/shop"),
+        ("github.com/acme/", "github.com/acme/"),
+        ("https://GitHub.com/acme/", "github.com/acme/"),
+    ],
+)
+def test_a_grant_names_one_repo_or_everything_below_an_owner(repo: str, grant: str) -> None:
+    assert normalize_grant(repo) == grant
 
 
 def test_tokens_are_unique_and_hash_the_same_way_every_time() -> None:

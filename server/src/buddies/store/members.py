@@ -5,6 +5,14 @@ from buddies.core.identity import hash_token, new_token
 from buddies.core.models import Member
 
 
+_SELECT = """
+select m.id, m.name, m.scopes,
+       array(select t.name from team_members tm join teams t on t.id = tm.team_id
+             where tm.member_id = m.id order by t.name) as teams
+from members m
+"""
+
+
 async def add(conn: AsyncConnection, name: str, scopes: list[str]) -> str:
     """Create a member and return their token. Only its digest is stored, so it cannot be shown again."""
     token = new_token()
@@ -17,11 +25,11 @@ async def add(conn: AsyncConnection, name: str, scopes: list[str]) -> str:
 
 async def by_token(conn: AsyncConnection, token: str) -> Member | None:
     async with conn.cursor(row_factory=class_row(Member)) as cur:
-        await cur.execute("select id, name, scopes from members where token_hash = %s", (hash_token(token),))
+        await cur.execute(_SELECT + "where m.token_hash = %s", (hash_token(token),))
         return await cur.fetchone()
 
 
 async def all(conn: AsyncConnection) -> list[Member]:
     async with conn.cursor(row_factory=class_row(Member)) as cur:
-        await cur.execute("select id, name, scopes from members order by name")
+        await cur.execute(_SELECT + "order by m.name")
         return await cur.fetchall()

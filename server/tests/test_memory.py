@@ -28,7 +28,7 @@ async def test_a_lesson_one_member_records_is_found_by_another(conn: AsyncConnec
         ),
     )
 
-    [found] = await records.search(conn, SHOP, "pytest relation does not exist", limit=3)
+    [found] = await records.search(conn, ada, SHOP, "pytest relation does not exist", limit=3)
 
     assert found == saved
     assert found.author == "ada"
@@ -38,14 +38,14 @@ async def test_a_lesson_one_member_records_is_found_by_another(conn: AsyncConnec
 async def test_lessons_stay_inside_their_repo(conn: AsyncConnection, ada: Member) -> None:
     await records.remember(conn, ada, SHOP, lesson("Use pnpm, not npm"))
 
-    assert await records.search(conn, BLOG, "pnpm", limit=3) == []
+    assert await records.search(conn, ada, BLOG, "pnpm", limit=3) == []
 
 
 async def test_a_newer_lesson_hides_the_one_it_replaces(conn: AsyncConnection, ada: Member) -> None:
     old = await records.remember(conn, ada, SHOP, lesson("Deploys go through Jenkins"))
     new = await records.remember(conn, ada, SHOP, lesson("Deploys go through GitHub Actions", supersedes=old.id))
 
-    found = await records.search(conn, SHOP, "deploys", limit=3)
+    found = await records.search(conn, ada, SHOP, "deploys", limit=3)
 
     assert [record.id for record in found] == [new.id]
     assert found[0].supersedes == old.id
@@ -58,7 +58,7 @@ async def test_a_lesson_can_be_replaced_only_once(conn: AsyncConnection, ada: Me
     with pytest.raises(CannotSupersede):
         await records.remember(conn, ada, SHOP, lesson("Deploys go through Argo", supersedes=old.id))
 
-    assert len(await records.search(conn, SHOP, "deploys", limit=3)) == 1
+    assert len(await records.search(conn, ada, SHOP, "deploys", limit=3)) == 1
 
 
 async def test_a_lesson_cannot_replace_one_from_another_repo(conn: AsyncConnection, ada: Member) -> None:
@@ -72,7 +72,7 @@ async def test_the_lesson_matching_more_of_the_query_comes_first(conn: AsyncConn
     await records.remember(conn, ada, SHOP, lesson("Redis is required", "Start redis first."))
     best = await records.remember(conn, ada, SHOP, lesson("Redis cache", "Flush the redis cache after a schema change."))
 
-    found = await records.search(conn, SHOP, "redis cache schema", limit=3)
+    found = await records.search(conn, ada, SHOP, "redis cache schema", limit=3)
 
     assert found[0].id == best.id
     assert len(found) == 2

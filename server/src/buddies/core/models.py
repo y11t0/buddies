@@ -19,6 +19,13 @@ class Member(BaseModel):
     id: UUID
     name: str
     scopes: list[str]
+    teams: list[str] = []
+
+
+class Team(BaseModel):
+    name: str
+    members: list[str]
+    repos: list[str]
 
 
 class NewRecord(BaseModel):
@@ -42,3 +49,15 @@ class Record(NewRecord):
 
 class CannotSupersede(Exception):
     """The record to replace is missing from this repo or has already been replaced."""
+
+
+class NoAccess(Exception):
+    """The repo was given to the teams named here, and the member is in none of them."""
+
+    def __init__(self, teams: list[str]) -> None:
+        super().__init__(teams)
+        self.teams = teams
+
+
+class Unknown(Exception):
+    """No team or member has this name."""

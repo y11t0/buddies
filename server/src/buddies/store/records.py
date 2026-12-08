@@ -4,6 +4,7 @@ from psycopg.rows import class_row
 
 from buddies.core.models import CannotSupersede, Member, NewRecord, Record
 from buddies.core.search import searchable
+from buddies.store import teams
 
 _INSERT = """
 with repo as (
@@ -36,6 +37,7 @@ limit %(limit)s
 
 
 async def remember(conn: AsyncConnection, author: Member, remote: str, new: NewRecord) -> Record:
+    await teams.check(conn, author, remote)
     text = searchable(" ".join([new.summary, new.detail, *new.paths]))
     params = new.model_dump() | {"remote": remote, "author_id": author.id, "text": text}
     try:
@@ -46,7 +48,8 @@ async def remember(conn: AsyncConnection, author: Member, remote: str, new: NewR
     return Record(**new.model_dump(), id=row[0], author=author.name, created_at=row[1])
 
 
-async def search(conn: AsyncConnection, remote: str, query: str, limit: int) -> list[Record]:
+async def search(conn: AsyncConnection, reader: Member, remote: str, query: str, limit: int) -> list[Record]:
+    await teams.check(conn, reader, remote)
     async with conn.cursor(row_factory=class_row(Record)) as cur:
         await cur.execute(_SEARCH, {"remote": remote, "query": searchable(query), "limit": limit})
         return await cur.fetchall()

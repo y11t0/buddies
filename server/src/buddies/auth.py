@@ -19,11 +19,15 @@ class MemberTokens(TokenVerifier):
         if member is None:
             return None
         return AccessToken(
-            token=token, client_id=member.name, scopes=member.scopes, subject=str(member.id)
+            token=token,
+            client_id=member.name,
+            scopes=member.scopes,
+            subject=str(member.id),
+            claims={"teams": member.teams},
         )
 
 
 def current_member() -> Member:
     """The person whose token made the current request."""
     token = get_access_token()
-    return Member(id=token.subject, name=token.client_id, scopes=token.scopes)
+    return Member(id=token.subject, name=token.client_id, scopes=token.scopes, teams=token.claims["teams"])
