@@ -39,6 +39,13 @@ enum Command {
     Status,
     /// See what agents are working on in this repo right now.
     Who,
+    /// Read the lessons in this repo that only their author has checked so far.
+    Pending,
+    /// Confirm a lesson another member's agent wrote, after checking it yourself.
+    Confirm {
+        /// The lesson's id, as `buddies pending` shows it.
+        id: String,
+    },
     /// Connect a coding agent: add the hook and register the MCP server.
     Setup { agent: setup::Agent },
     /// Run by an agent's hook, with the hook event on standard input.
@@ -59,6 +66,8 @@ fn main() -> ExitCode {
         Some(Command::Login { server }) => login(server),
         Some(Command::Status) => status(),
         Some(Command::Who) => who(),
+        Some(Command::Pending) => pending(),
+        Some(Command::Confirm { id }) => confirm(&id),
         Some(Command::Setup { agent }) => connect(agent),
         Some(Command::Hook) => {
             hook::run();
@@ -119,28 +128,17 @@ fn status() -> ExitCode {
 }
 
 fn who() -> ExitCode {
-    let repo = match Repo::around(Path::new(".")) {
-        Ok(repo) => repo,
-        Err(error) => return fail("this is not a git repo with an origin", &error.to_string()),
+    let (repo, config) = match here() {
+        Ok(here) => here,
+        Err(failed) => return failed,
     };
-    let config = Config::load();
     let work = match Server::new(&config, TIMEOUT).working(&repo.remote) {
         Ok(work) => work,
-        Err(ureq::Error::StatusCode(401)) => {
-            return fail("you are not signed in", "Run: buddies login");
-        }
-        Err(error) => {
-            return fail(
-                &format!("cannot ask {}", config.server()),
-                &error.to_string(),
-            );
-        }
+        Err(error) => return refused(&config, error),
     };
     if work.is_empty() {
-        print!(
-            "{}",
-            ui::entry("No agent is working in this repo right now.", &[])
-        );
+        let nobody = "No agent is working in this repo right now.";
+        print!("{}", ui::entry(nobody, &[]));
     }
     for each in work {
         let name = if each.yours { "you" } else { &each.member };
@@ -153,6 +151,90 @@ fn who() -> ExitCode {
         print!("{}", ui::entry(&title, &[doing, listed(&each.paths)]));
     }
     ExitCode::SUCCESS
+}
+
+fn pending() -> ExitCode {
+    let (repo, config) = match here() {
+        Ok(here) => here,
+        Err(failed) => return failed,
+    };
+    let lessons = match Server::new(&config, TIMEOUT).pending(&repo.remote) {
+        Ok(lessons) => lessons,
+        Err(error) => return refused(&config, error),
+    };
+    for lesson in &lessons {
+        let day = lesson.created_at.get(..10).unwrap_or(&lesson.created_at);
+        let mut lines: Vec<String> = lesson.detail.lines().map(String::from).collect();
+        lines.extend(
+            lesson
+                .evidence
+                .iter()
+                .map(|evidence| format!("evidence: {evidence}")),
+        );
+        lines.push(format!(
+            "by {} on {day} · {}",
+            lesson.author,
+            listed(&lesson.paths)
+        ));
+        lines.push(format!("id {}", lesson.id));
+        let title = format!("[{}] {}", lesson.kind, lesson.summary);
+        print!("{}", ui::entry(&title, &lines));
+    }
+    let next = match lessons.len() {
+        0 => "No lesson is waiting in this repo.",
+        _ => "Check one against the code, then run: buddies confirm ID",
+    };
+    print!("{}", ui::entry(next, &[]));
+    ExitCode::SUCCESS
+}
+
+fn confirm(id: &str) -> ExitCode {
+    let config = Config::load();
+    match Server::new(&config, TIMEOUT).confirm(id) {
+        Ok(lesson) => done(
+            &format!("confirmed: {}", lesson.summary),
+            "It is now given to every agent that touches its files.",
+        ),
+        Err(ureq::Error::StatusCode(409)) => fail(
+            "your own agent wrote this lesson",
+            "It takes another member to confirm it.",
+        ),
+        Err(ureq::Error::StatusCode(404 | 422)) => fail(
+            "there is no lesson with that id",
+            "List the waiting ones with: buddies pending",
+        ),
+        Err(error) => refused(&config, error),
+    }
+}
+
+/// The repo around the current folder, and the saved configuration.
+fn here() -> Result<(Repo, Config), ExitCode> {
+    match Repo::around(Path::new(".")) {
+        Ok(repo) => Ok((repo, Config::load())),
+        Err(error) => Err(fail(
+            "this is not a git repo with an origin",
+            &error.to_string(),
+        )),
+    }
+}
+
+/// Why the server did not answer a question asked for a person.
+fn refused(config: &Config, error: ureq::Error) -> ExitCode {
+    match error {
+        ureq::Error::StatusCode(401) => fail("you are not signed in", "Run: buddies login"),
+        ureq::Error::StatusCode(403) => fail(
+            "your token does not allow this here",
+            "The repo or lesson belongs to a team you are not in, or the token is read-only.",
+        ),
+        ureq::Error::StatusCode(429) => fail(
+            "that is more than one member may do in an hour",
+            "Try again later.",
+        ),
+        error => fail(
+            &format!("cannot ask {}", config.server()),
+            &error.to_string(),
+        ),
+    }
 }
 
 /// The first few paths, and how many more there are.

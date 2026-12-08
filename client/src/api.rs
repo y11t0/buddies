@@ -58,6 +58,16 @@ pub struct Lesson {
     pub confirmed_by: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct Lessons {
+    lessons: Vec<Lesson>,
+}
+
+#[derive(Deserialize)]
+struct Confirmed {
+    lesson: Lesson,
+}
+
 /// What a member's agent is doing in a repo: work it said it is doing, or
 /// files it was seen changing on a branch. A hook is never given `summary`.
 #[derive(Deserialize)]
@@ -112,6 +122,23 @@ impl Server {
         let request = request.header("Authorization", self.bearer());
         let found: Working = request.call()?.body_mut().read_json()?;
         Ok(found.work)
+    }
+
+    /// The repo's lessons that are waiting for a member other than their author.
+    pub fn pending(&self, repo: &str) -> Result<Vec<Lesson>, ureq::Error> {
+        let request = self.agent.get(format!("{}/pending", self.url));
+        let request = request.query("repo", repo);
+        let request = request.header("Authorization", self.bearer());
+        let found: Lessons = request.call()?.body_mut().read_json()?;
+        Ok(found.lessons)
+    }
+
+    pub fn confirm(&self, id: &str) -> Result<Lesson, ureq::Error> {
+        let request = self.agent.post(format!("{}/confirm", self.url));
+        let request = request.header("Authorization", self.bearer());
+        let ask = serde_json::json!({ "id": id });
+        let confirmed: Confirmed = request.send_json(ask)?.body_mut().read_json()?;
+        Ok(confirmed.lesson)
     }
 
     fn bearer(&self) -> String {

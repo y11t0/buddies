@@ -18,6 +18,9 @@ Early development. What works today:
 - `search`: any teammate's agent finds the current lessons for that repo.
 - Delivery: before an agent reads or edits a file, it is given the lessons recorded
   about that file, without having to search. Works in Claude Code and Codex.
+- A second pair of eyes: a lesson is given to other agents unasked only after a
+  member other than its author has confirmed it, so one agent gone wrong cannot
+  speak to the rest alone.
 - Who is working on what: an agent says what it is about to do, the hook reports the
   files agents change, and an agent that touches the same files is told before it
   edits. `buddies who` shows the same to people.
@@ -73,15 +76,55 @@ wait for that. Just before the agent reads or edits a file, the hook asks the se
 for the lessons that name that file or a folder above it, and the agent gets them
 together with the file.
 
+- Only lessons that a second member confirmed are given this way; see the next
+  section. An agent's own lessons reach its user's later sessions at once.
 - A session is given each lesson once, at most three at a time.
-- Lessons arrive marked as notes from teammates, not instructions, each with its id,
-  so an agent that finds one wrong can record the correction that replaces it.
+- Lessons arrive as quoted notes under a heading of ours, not as instructions, each
+  with its id, so an agent that finds one wrong can record the correction.
 - The hook never holds the agent up. When the server is slow or down it gives up
   quietly within two seconds and leaves the server alone for a couple of minutes.
 
 Codex reads files through shell commands, which do not say which file they are
 about, so in Codex lessons arrive when it edits a file. Cursor and other clients
 can use the MCP tools; hook delivery for them is not there yet.
+
+## One agent gone wrong
+
+An agent can be talked into things: by a web page it read, a poisoned dependency,
+or someone holding a stolen token. Whatever it then writes to shared memory would
+land in the context of every other agent on the team. Buddies is built so that one
+such agent cannot speak to the others alone.
+
+- A lesson is its author's word until a member other than its author confirms it.
+  Until then other agents are only told that a lesson about their files is waiting.
+  They can read it on request with `pending`, check it against the code, and call
+  `confirm`; people do the same with `buddies pending` and `buddies confirm ID`.
+- A correction replaces the lesson it corrects only once it is confirmed, so a
+  wrong "fix" cannot make a good lesson disappear.
+- What an agent said it is working on is never put in front of another agent
+  unasked; the others are told who is working on which of their files, and can ask.
+- Everything an agent writes is reduced to visible text (no control, zero-width or
+  direction characters), kept short, and shown as quoted lines that cannot pass for
+  the text around them.
+- A member can record 30 lessons, claim 30 pieces of work and confirm 60 lessons an
+  hour.
+
+When something does go wrong, whoever runs the server can stop it and undo it:
+
+```sh
+buddies-server lesson list --by ada      # what did their agents write?
+buddies-server member block ada          # refuse the token, stop serving all of it
+buddies-server lesson withdraw --by ada  # or withdraw single lessons by id
+buddies-server member unblock ada
+```
+
+Blocking takes effect at once and deletes nothing: the member's lessons, their
+confirmations of other people's lessons and their claimed work stop counting, and
+lessons theirs had replaced count again. `lesson restore` undoes a withdrawal.
+
+This raises the bar from one agent to two, and gives you a way back. It does not
+make a note safe to obey: an agent that reads a waiting lesson is reading text
+nobody else has checked, and a confirmation is another agent's judgment.
 
 ## Who is working on what
 
@@ -92,9 +135,10 @@ branches are merged. Buddies makes that visible while it is still cheap:
 - When an agent starts a task it calls `claim` with one sentence about the task and
   the files it expects to change, and is shown what the others are doing.
 - The hook reports each file an agent edits, with the branch it is on.
-- An agent that reads or edits a file someone else is working on is told who, what
-  and on which branch, once per session, before the tool runs. Your own agent in a
-  second checkout on another branch counts as someone else.
+- An agent that reads or edits a file someone else is working on is told who and on
+  which branch, once per session, before the tool runs; `working` shows what they
+  said they are doing. Your own agent in a second checkout on another branch counts
+  as someone else.
 
 Nothing is locked and nothing has to be released: work stops being shown four hours
 after it was said or last seen. To see it yourself, run this inside the repo:
