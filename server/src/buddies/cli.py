@@ -3,10 +3,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from uuid import UUID
 
+import httpx2
 from cyclopts import App
 from psycopg import AsyncConnection, OperationalError
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.errors import UniqueViolation
+from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 from rich.padding import Padding
@@ -49,8 +51,12 @@ def overview() -> None:
 @app.command
 def serve() -> None:
     """Apply pending migrations and start the server."""
-    settings = Settings()
+    settings = _settings()
     applied, people = asyncio.run(_prepare(settings))
+    try:
+        server = create_app(settings)
+    except httpx2.HTTPError as error:
+        _fail(f"BUDDIES_OIDC_ISSUER [bold]{settings.oidc_issuer}[/] does not say how to sign in\n    {error}")
 
     console.print(banner("server"))
     facts = Table.grid(padding=(0, 3))
@@ -58,54 +64,80 @@ def serve() -> None:
     facts.add_row("[dim]database", _describe(settings.database_url))
     facts.add_row("[dim]schema", f"applied {', '.join(applied)}" if applied else "up to date")
     facts.add_row("[dim]members", str(people) if people else "none yet, run [bold]buddies-server member add NAME")
+    if settings.oidc_issuer:
+        facts.add_row("[dim]sign-in", f"{settings.oidc_issuer} [dim]coming back to[/] {settings.url}/auth/callback")
     console.print(Padding(facts, (0, 2, 1, 2), expand=False))
 
-    create_app(settings).run(
-        transport="http", host=settings.host, port=settings.port, stateless_http=True, show_banner=False
-    )
+    server.run(transport="http", host=settings.host, port=settings.port, stateless_http=True, show_banner=False)
 
 
 @member.command(name="add")
-def member_add(name: str, *, team: tuple[str, ...] = (), read_only: bool = False) -> None:
+def member_add(name: str, *, email: str | None = None, team: tuple[str, ...] = (), read_only: bool = False) -> None:
     """Create a member and print their token.
 
     Parameters
     ----------
     name
         Who the token belongs to. Shown as the author of the lessons their agents record.
+    email
+        The address they sign in with, where the server is set up for your company's sign-in.
     team
         A team to put them in. Repeat it for several.
     read_only
         Issue a token that can search but not record.
     """
+    email = email and _address(email)
 
     async def create(conn: AsyncConnection) -> str:
-        token = await members.add(conn, name, [READ] if read_only else [READ, WRITE])
+        token = await members.add(conn, name, [READ] if read_only else [READ, WRITE], email)
         for each in team:
             await teams.join(conn, each, name)
         return token
 
-    token = _run(create, taken=f"a member named [bold]{name}[/] already exists")
+    token = _run(create, taken="a member with that name or address already exists")
     _done(f"member [bold]{name}[/] created")
-    console.print(f"  [dim]token[/]   [bold]{token}[/]")
-    console.print("  [dim]It is stored only as a digest and cannot be shown again.\n")
+    _show(token)
 
 
 @member.command(name="list")
 def member_list() -> None:
     """Show every member, their teams and what their token may do."""
-    table = _table("name", "teams", "access")
+    table = _table("name", "signs in as", "teams", "access")
     for person in _run(members.all):
         access = "[red]blocked" if person.blocked else "read, write" if WRITE in person.scopes else "read"
-        table.add_row(person.name, ", ".join(person.teams), access)
+        table.add_row(person.name, person.email or "", ", ".join(person.teams), access)
     console.print(Padding(table if table.row_count else "[dim]no members yet", (1, 2), expand=False))
+
+
+@member.command(name="email")
+def member_email(name: str, address: str) -> None:
+    """Say which address a member signs in with.
+
+    Where the server is set up for your company's sign-in, a person who signs
+    in is the member with their address. Nobody else gets in.
+    """
+    address = _address(address)
+    _run(lambda conn: members.set_email(conn, name, address), taken="that address belongs to another member")
+    _done(f"[bold]{name}[/] signs in as [bold]{address}[/]")
+
+
+@member.command(name="token")
+def member_token(name: str) -> None:
+    """Give a member a new token in place of every one they have.
+
+    For a lost machine or a token that got out. The old ones are refused at
+    once, whether `member add` printed them or signing in gave them.
+    """
+    token = _run(lambda conn: members.reissue(conn, name))
+    _done(f"[bold]{name}[/] has a new token and no other")
+    _show(token)
 
 
 @member.command
 def block(name: str) -> None:
     """Stop a member whose agent or token went wrong.
 
-    Their token is refused at once, and nothing they wrote is served: lessons,
+    Their tokens are refused at once, and nothing they wrote is served: lessons,
     confirmations, claimed work. Lessons theirs had replaced count again.
     Nothing is deleted; `member unblock` brings it all back.
     """
@@ -262,7 +294,7 @@ def _run[T](work: Callable[[AsyncConnection], Awaitable[T]], taken: str = "that 
     """Do one piece of work on a migrated database; any failure leaves the database as it was."""
 
     async def go() -> T:
-        async with _database(Settings()) as conn:
+        async with _database(_settings()) as conn:
             await migrate(conn)
             return await work(conn)
 
@@ -272,6 +304,17 @@ def _run[T](work: Callable[[AsyncConnection], Awaitable[T]], taken: str = "that 
         _fail(taken)
     except Unknown as error:
         _fail(f"there is no {error}")
+
+
+def _settings() -> Settings:
+    try:
+        return Settings()
+    except ValidationError as error:
+        wrong = [
+            " ".join([*(f"BUDDIES_{name}".upper() for name in each["loc"]), each["msg"].removeprefix("Value error, ")])
+            for each in error.errors()
+        ]
+        _fail("\n    ".join(wrong))
 
 
 @asynccontextmanager
@@ -293,6 +336,13 @@ def _describe(database_url: str) -> str:
     return f"{info.get('host', 'localhost')}:{info.get('port', 5432)}/{info.get('dbname', '')}"
 
 
+def _address(email: str) -> str:
+    name, at, domain = email.strip().lower().partition("@")
+    if not (name and at and "." in domain) or " " in email.strip():
+        _fail(f"[bold]{email}[/] is not an email address")
+    return f"{name}@{domain}"
+
+
 def _grant(repo: str) -> str:
     try:
         return normalize_grant(repo)
@@ -305,6 +355,11 @@ def _table(*columns: str) -> Table:
     for column in columns:
         table.add_column(column)
     return table
+
+
+def _show(token: str) -> None:
+    console.print(f"  [dim]token[/]   [bold]{token}[/]")
+    console.print("  [dim]It is stored only as a digest and cannot be shown again.\n")
 
 
 def _done(message: str) -> None:

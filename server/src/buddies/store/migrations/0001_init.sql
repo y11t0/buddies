@@ -1,12 +1,23 @@
 create table members (
     id uuid primary key default uuidv7(),
     name text not null unique,
-    token_hash bytea not null unique,
     scopes text[] not null,
+    -- The address the company's sign-in knows the member by, in lower case.
+    -- A member without one can only use their token.
+    email text unique check (email = lower(email)),
     created_at timestamptz not null default now(),
-    -- Set to stop a member whose agent or token went wrong: the token is
+    -- Set to stop a member whose agent or token went wrong: their tokens are
     -- refused and nothing they wrote is served until it is cleared.
     blocked_at timestamptz
+);
+
+-- A member has the token that was printed when they were added, and one more
+-- for each time they signed in through the identity provider: one for each
+-- machine or agent. Only a token's digest is kept.
+create table tokens (
+    hash bytea primary key,
+    member_id uuid not null references members,
+    created_at timestamptz not null default now()
 );
 
 create table repos (

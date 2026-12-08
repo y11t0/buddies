@@ -4,10 +4,8 @@ from psycopg_pool import AsyncConnectionPool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from buddies import __version__
-from buddies.auth import MemberTokens
+from buddies import __version__, auth, rest
 from buddies.config import Settings
-from buddies import rest
 from buddies.mcp import memory, messages, work
 
 INSTRUCTIONS = """\
@@ -35,7 +33,8 @@ def create_app(settings: Settings) -> FastMCP:
         async with pool:
             yield {}
 
-    mcp = FastMCP("Buddies", INSTRUCTIONS, version=__version__, auth=MemberTokens(pool), lifespan=database)
+    who = auth.provider(settings, pool)
+    mcp = FastMCP("Buddies", INSTRUCTIONS, version=__version__, auth=who, lifespan=database)
     memory.register(mcp, pool)
     work.register(mcp, pool)
     messages.register(mcp, pool)

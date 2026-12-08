@@ -20,6 +20,11 @@ services:
     environment:
       BUDDIES_DATABASE_URL: postgresql://buddies:buddies@db:5432/buddies
       BUDDIES_HOST: 0.0.0.0
+      # Sign-in with a company account: all four or none. See the README.
+      BUDDIES_URL: ${BUDDIES_URL:-}
+      BUDDIES_OIDC_ISSUER: ${BUDDIES_OIDC_ISSUER:-}
+      BUDDIES_OIDC_CLIENT_ID: ${BUDDIES_OIDC_CLIENT_ID:-}
+      BUDDIES_OIDC_CLIENT_SECRET: ${BUDDIES_OIDC_CLIENT_SECRET:-}
     ports:
       - "8090:8090"
     depends_on:

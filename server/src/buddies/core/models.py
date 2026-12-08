@@ -24,6 +24,7 @@ class Member(BaseModel):
     name: str
     scopes: list[str]
     teams: list[str] = []
+    email: str | None = None
     blocked: bool = False
 
 

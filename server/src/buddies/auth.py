@@ -1,14 +1,26 @@
-from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.auth import AccessToken, AuthProvider, MultiAuth, TokenVerifier
 from fastmcp.server.dependencies import get_access_token
 from starlette.exceptions import HTTPException
 from psycopg_pool import AsyncConnectionPool
 
+from buddies.config import Settings
 from buddies.core.models import Member
+from buddies.signin import SignIn
 from buddies.store import members
 
 
+def provider(settings: Settings, pool: AsyncConnectionPool) -> AuthProvider:
+    """How a request says who it is from: always by a member's token, which a
+    server set up for it also gives to a member who signs in."""
+    tokens = MemberTokens(pool)
+    if not settings.oidc_issuer:
+        return tokens
+    # The provider's own scopes are for signing in; a member's token has none of them.
+    return MultiAuth(server=SignIn(settings, pool), verifiers={"members": tokens}, required_scopes=[])
+
+
 class MemberTokens(TokenVerifier):
-    """Accepts the personal tokens issued by `buddies-server member add`."""
+    """Accepts a member's tokens: the one `buddies-server member add` printed, and those given for signing in."""
 
     def __init__(self, pool: AsyncConnectionPool):
         super().__init__()
@@ -24,14 +36,14 @@ class MemberTokens(TokenVerifier):
             client_id=member.name,
             scopes=member.scopes,
             subject=str(member.id),
-            claims={"teams": member.teams},
+            claims={"name": member.name, "teams": member.teams},
         )
 
 
 def current_member() -> Member:
     """The person whose token made the current request."""
     token = get_access_token()
-    return Member(id=token.subject, name=token.client_id, scopes=token.scopes, teams=token.claims["teams"])
+    return Member(id=token.subject, name=token.claims["name"], scopes=token.scopes, teams=token.claims["teams"])
 
 
 def require(scope: str) -> Member:

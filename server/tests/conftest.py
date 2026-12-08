@@ -93,10 +93,9 @@ def signed(http: TestClient, database_url: str) -> Callable[..., dict[str, str]]
 
     def signed(name: str, scopes: tuple[str, ...] = (READ, WRITE)) -> dict[str, str]:
         with connect(database_url) as setup:
-            setup.execute(
-                "insert into members (name, token_hash, scopes) values (%s, %s, %s)",
-                (name, hash_token(f"{name}-token"), list(scopes)),
-            )
+            added = setup.execute("insert into members (name, scopes) values (%s, %s) returning id", (name, list(scopes)))
+            token = (hash_token(f"{name}-token"), added.fetchone()[0])
+            setup.execute("insert into tokens (hash, member_id) values (%s, %s)", token)
         return {"Authorization": f"Bearer {name}-token"}
 
     return signed
