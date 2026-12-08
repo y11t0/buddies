@@ -1,7 +1,8 @@
 //! What git says about the checkout an agent is working in.
 
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 pub struct Repo {
@@ -34,6 +35,22 @@ impl Repo {
         };
         Some(inside.to_string_lossy().replace('\\', "/"))
     }
+
+    /// Whether a file in this checkout still has the lines a lesson cites from
+    /// it. Spacing is not compared, so code that was only re-indented counts.
+    pub fn has(&self, file: &str, lines: &str) -> bool {
+        // The path is a teammate's text: it names a file inside the repo or nothing.
+        let inside = |part| matches!(part, Component::Normal(_));
+        if !Path::new(file).components().all(inside) {
+            return false;
+        }
+        let text = fs::read_to_string(self.root.join(file));
+        text.is_ok_and(|text| spaced(&text).contains(&spaced(lines)))
+    }
+}
+
+fn spaced(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A remote's URL may carry a user name and a password or token
@@ -74,6 +91,35 @@ mod tests {
         let relative = repo.relative(cwd, Path::new("lib/money.ts"));
         assert_eq!(relative.as_deref(), Some("src/lib/money.ts"));
         assert_eq!(repo.relative(cwd, Path::new("/etc/hosts")), None);
+    }
+
+    #[test]
+    fn cited_lines_are_looked_for_in_the_checkout_whatever_their_spacing() {
+        let root = std::env::temp_dir().join(format!("buddies-cites-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("src/pay.ts"),
+            "function cents(amount) {\n\tconst unit = 100;\n\treturn Math.round(amount * unit);\n}\n",
+        )
+        .unwrap();
+        let repo = Repo {
+            root: root.clone(),
+            remote: String::new(),
+            branch: String::new(),
+        };
+
+        assert!(repo.has(
+            "src/pay.ts",
+            "const unit = 100;\n    return Math.round(amount * unit);"
+        ));
+        assert!(!repo.has("src/pay.ts", "const unit = 1000;"));
+        assert!(!repo.has("src/gone.ts", "const unit = 100;"));
+        // A lesson cannot make the hook look outside the repo.
+        fs::write(root.join("../buddies-cites-outside"), "secret").unwrap();
+        assert!(!repo.has("../buddies-cites-outside", "secret"));
+        assert!(!repo.has(&root.join("src/pay.ts").to_string_lossy(), "unit"));
+        fs::remove_file(root.join("../buddies-cites-outside")).ok();
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

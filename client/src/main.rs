@@ -203,6 +203,13 @@ fn pending() -> ExitCode {
                 .iter()
                 .map(|evidence| format!("evidence: {evidence}")),
         );
+        lines.extend(lesson.cites.iter().map(|cite| {
+            let here = match repo.has(&cite.path, &cite.text) {
+                true => "still in your checkout",
+                false => "no longer in your checkout",
+            };
+            format!("cites {} · {here}", cite.path)
+        }));
         lines.push(format!(
             "by {} on {day} · {}",
             lesson.author,

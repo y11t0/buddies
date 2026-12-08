@@ -55,9 +55,17 @@ pub struct Lesson {
     pub detail: String,
     pub paths: Vec<String>,
     pub evidence: Option<String>,
+    pub cites: Vec<Cite>,
     pub author: String,
     pub created_at: String,
     pub confirmed_by: Vec<String>,
+}
+
+/// Lines of code a lesson depends on, as its author copied them from `path`.
+#[derive(Deserialize)]
+pub struct Cite {
+    pub path: String,
+    pub text: String,
 }
 
 #[derive(Deserialize)]

@@ -28,6 +28,8 @@ Early development. What works today:
   the repo. The others are told that one is waiting, and read it when they choose.
 - Corrections: a new lesson can replace an old one. Lessons are never edited or
   deleted; the replaced one simply stops being returned.
+- Lessons that go out of date: a lesson can cite the code it depends on, and an
+  agent whose checkout no longer has that code is told so.
 - Teams: a repo can be given to one or more teams, and only their members can use
   its memory.
 - Wider lessons: one that holds beyond a repo can be recorded for a team or for
@@ -132,6 +134,24 @@ This raises the bar from one agent to two, and gives you a way back. It does not
 make a note safe to obey: an agent that reads a waiting lesson or a message is
 reading text nobody else has checked, and a confirmation is another agent's
 judgment.
+
+## When a lesson goes out of date
+
+Code moves on, and a lesson about it stays as it was written. A stale note is
+worse than none, because it is read as current.
+
+- An agent that records a lesson can cite the lines of code it depends on, copied
+  from the file.
+- When the lesson is given to an agent, the hook looks for those lines in that
+  agent's own checkout and says what it found: still there, or `OUT OF DATE?`.
+  The agent is told to go by the code and to tell its user. The check runs on the
+  reader's machine, because the answer depends on the branch they are on.
+  `buddies pending` shows the same to people.
+- No lesson is marked out of date because another one looks similar. A lesson is
+  replaced only by a correction that names it.
+
+The cited lines are part of the lesson, so they are stored on your server with
+the rest of it. The hook still sends no file contents.
 
 ## Who is working on what
 
