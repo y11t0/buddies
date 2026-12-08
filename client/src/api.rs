@@ -23,7 +23,8 @@ pub struct Member {
     pub teams: Vec<String>,
 }
 
-/// The files an agent is about to read or edit, and what its session was already told.
+/// The files an agent is about to read or edit, and what its session was
+/// already given (`seen`) or pointed to (`noted`).
 #[derive(Serialize)]
 pub struct Touch<'a> {
     pub repo: &'a str,
@@ -31,12 +32,16 @@ pub struct Touch<'a> {
     pub files: &'a [String],
     pub editing: bool,
     pub seen: &'a [String],
+    pub noted: &'a [String],
 }
 
-/// What the server has to say about those files.
+/// What the server lets a hook put in front of the model about those files.
 #[derive(Deserialize)]
 pub struct Told {
+    /// Lessons another member confirmed, or the reader's own.
     pub lessons: Vec<Lesson>,
+    /// The ids of lessons only their author stands behind: counted, not shown.
+    pub waiting: Vec<String>,
     pub work: Vec<Work>,
 }
 
@@ -50,10 +55,11 @@ pub struct Lesson {
     pub evidence: Option<String>,
     pub author: String,
     pub created_at: String,
+    pub confirmed_by: Vec<String>,
 }
 
-/// What a member's agent is doing in a repo: work it said it is doing
-/// (`summary`), or files it was seen changing on a branch.
+/// What a member's agent is doing in a repo: work it said it is doing, or
+/// files it was seen changing on a branch. A hook is never given `summary`.
 #[derive(Deserialize)]
 pub struct Work {
     pub id: String,
