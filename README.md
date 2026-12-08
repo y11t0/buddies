@@ -16,6 +16,8 @@ Early development. What works today:
 - `remember`: an agent records a lesson (a pitfall and its fix, a decision, a
   convention, an environment fact) for a repo.
 - `search`: any teammate's agent finds the current lessons for that repo.
+- Delivery: before an agent reads or edits a file, it is given the lessons recorded
+  about that file, without having to search. Works in Claude Code and Codex.
 - Corrections: a new lesson can replace an old one. Lessons are never edited or
   deleted; the replaced one simply stops being returned.
 - Teams: a repo can be given to one or more teams, and only their members can use
@@ -38,13 +40,45 @@ Create a member and note the token it prints:
 docker compose exec server buddies-server member add ada
 ```
 
-Connect an agent. Any MCP client works with the URL `http://localhost:8090/mcp` and
-the header `Authorization: Bearer <token>`. For Claude Code:
+On each developer's machine, install the client and sign in with that member's
+token. `login` asks for the token; add `--server URL` when the server is not on
+this machine.
 
 ```sh
-claude mcp add --transport http buddies http://localhost:8090/mcp \
-  --header "Authorization: Bearer <token>"
+cargo install --path client
+buddies login
 ```
+
+Then connect the agents you use:
+
+```sh
+buddies setup claude
+buddies setup codex
+```
+
+`setup` registers the server with the agent over MCP and adds a hook to the agent's
+own settings. Codex asks you to review a new hook once (type `/hooks`), and its MCP
+connection reads the token from the `BUDDIES_TOKEN` environment variable.
+
+Any other MCP client works with the URL `http://localhost:8090/mcp` and the header
+`Authorization: Bearer <token>`.
+
+## How lessons reach an agent
+
+An agent can call `search` at any time, but it has to think of it. The hook does not
+wait for that. Just before the agent reads or edits a file, the hook asks the server
+for the lessons that name that file or a folder above it, and the agent gets them
+together with the file.
+
+- A session is given each lesson once, at most three at a time.
+- Lessons arrive marked as notes from teammates, not instructions, each with its id,
+  so an agent that finds one wrong can record the correction that replaces it.
+- The hook never holds the agent up. When the server is slow or down it gives up
+  quietly within two seconds and leaves the server alone for a couple of minutes.
+
+Codex reads files through shell commands, which do not say which file they are
+about, so in Codex lessons arrive when it edits a file. Cursor and other clients
+can use the MCP tools; hook delivery for them is not there yet.
 
 ## Teams
 

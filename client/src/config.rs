@@ -49,6 +49,10 @@ pub fn cache() -> io::Result<PathBuf> {
     Ok(dirs()?.cache_dir().join("buddies"))
 }
 
+pub fn home() -> io::Result<PathBuf> {
+    Ok(dirs()?.home_dir().to_path_buf())
+}
+
 fn file() -> io::Result<PathBuf> {
     Ok(dirs()?.config_dir().join("buddies").join("config.json"))
 }

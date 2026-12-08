@@ -1,6 +1,7 @@
 mod api;
 mod config;
 mod hook;
+mod setup;
 mod ui;
 
 use std::io::{self, BufRead, IsTerminal};
@@ -8,6 +9,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use serde_json::json;
 
 use crate::api::Server;
 use crate::config::Config;
@@ -32,9 +34,14 @@ enum Command {
     },
     /// Check the server and who you are signed in as.
     Status,
+    /// Connect a coding agent: add the hook and register the MCP server.
+    Setup { agent: setup::Agent },
     /// Run by an agent's hook, with the hook event on standard input.
     #[command(hide = true)]
     Hook,
+    /// Print the HTTP headers an agent's MCP connection needs.
+    #[command(hide = true)]
+    Headers,
 }
 
 fn main() -> ExitCode {
@@ -46,10 +53,12 @@ fn main() -> ExitCode {
         }
         Some(Command::Login { server }) => login(server),
         Some(Command::Status) => status(),
+        Some(Command::Setup { agent }) => connect(agent),
         Some(Command::Hook) => {
             hook::run();
             ExitCode::SUCCESS
         }
+        Some(Command::Headers) => headers(),
     }
 }
 
@@ -99,6 +108,40 @@ fn status() -> ExitCode {
         Err(_) => {
             print!("{}", ui::ok(&up));
             fail("the saved token was not accepted", "Run: buddies login")
+        }
+    }
+}
+
+fn connect(agent: setup::Agent) -> ExitCode {
+    let config = Config::load();
+    let outcome = match setup::run(agent, config.server()) {
+        Ok(outcome) => outcome,
+        Err(error) => return fail("could not add the hook", &error.to_string()),
+    };
+    let hook = format!("hook added to {}", outcome.hooks.display());
+    print!("{}", ui::ok(&hook));
+    if !outcome.registered {
+        let by_hand = format!("Run: {}", outcome.register);
+        return fail("could not register the MCP server", &by_hand);
+    }
+    let signed_in = config.token.is_some();
+    let next = if signed_in {
+        outcome.next
+    } else {
+        "Now sign in: buddies login"
+    };
+    done("MCP server registered", next)
+}
+
+fn headers() -> ExitCode {
+    match Config::load().token {
+        Some(token) => {
+            println!("{}", json!({"Authorization": format!("Bearer {token}")}));
+            ExitCode::SUCCESS
+        }
+        None => {
+            eprintln!("buddies: not signed in; run `buddies login`");
+            ExitCode::FAILURE
         }
     }
 }
