@@ -1,6 +1,7 @@
 mod api;
 mod config;
 mod hook;
+mod repo;
 mod setup;
 mod ui;
 

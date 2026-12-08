@@ -53,6 +53,15 @@ pub fn fail(message: &str, hint: &str) -> String {
     )
 }
 
+/// How long ago something happened, to the precision anyone needs.
+pub fn ago(minutes: u64) -> String {
+    match minutes {
+        0 => "just now".to_string(),
+        1..60 => format!("{minutes} min ago"),
+        _ => format!("{} h ago", minutes / 60),
+    }
+}
+
 /// Wrap text in an ANSI style, unless output is piped or the user asked for no colour.
 fn paint(style: &str, text: &str) -> String {
     if std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {

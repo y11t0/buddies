@@ -23,12 +23,21 @@ pub struct Member {
     pub teams: Vec<String>,
 }
 
-/// The files an agent is about to touch, and the lessons its session was already given.
+/// The files an agent is about to read or edit, and what its session was already told.
 #[derive(Serialize)]
-pub struct Recall<'a> {
+pub struct Touch<'a> {
     pub repo: &'a str,
+    pub branch: &'a str,
     pub files: &'a [String],
+    pub editing: bool,
     pub seen: &'a [String],
+}
+
+/// What the server has to say about those files.
+#[derive(Deserialize)]
+pub struct Told {
+    pub lessons: Vec<Lesson>,
+    pub work: Vec<Work>,
 }
 
 #[derive(Deserialize)]
@@ -43,9 +52,17 @@ pub struct Lesson {
     pub created_at: String,
 }
 
+/// What a member's agent is doing in a repo: work it said it is doing
+/// (`summary`), or files it was seen changing on a branch.
 #[derive(Deserialize)]
-struct Lessons {
-    lessons: Vec<Lesson>,
+pub struct Work {
+    pub id: String,
+    pub member: String,
+    pub yours: bool,
+    pub summary: Option<String>,
+    pub paths: Vec<String>,
+    pub branch: Option<String>,
+    pub minutes: u64,
 }
 
 impl Server {
@@ -72,11 +89,10 @@ impl Server {
         request.call()?.body_mut().read_json()
     }
 
-    pub fn recall(&self, ask: &Recall) -> Result<Vec<Lesson>, ureq::Error> {
-        let request = self.agent.post(format!("{}/recall", self.url));
+    pub fn touch(&self, ask: &Touch) -> Result<Told, ureq::Error> {
+        let request = self.agent.post(format!("{}/touch", self.url));
         let request = request.header("Authorization", self.bearer());
-        let found: Lessons = request.send_json(ask)?.body_mut().read_json()?;
-        Ok(found.lessons)
+        request.send_json(ask)?.body_mut().read_json()
     }
 
     fn bearer(&self) -> String {
