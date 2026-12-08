@@ -36,6 +36,15 @@ pub fn ok(message: &str) -> String {
     format!("\n  {} {message}\n", paint(GREEN, "✓"))
 }
 
+/// A success line with a dim second line under it.
+pub fn ok_with(message: &str, detail: &str) -> String {
+    format!(
+        "\n  {} {message}\n    {}\n",
+        paint(GREEN, "✓"),
+        paint(DIM, detail)
+    )
+}
+
 pub fn fail(message: &str, hint: &str) -> String {
     format!(
         "\n  {} {message}\n    {}\n",

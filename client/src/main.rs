@@ -1,10 +1,17 @@
+mod api;
+mod config;
 mod ui;
 
+use std::io::{self, BufRead, IsTerminal};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{CommandFactory, Parser, Subcommand};
-use serde::Deserialize;
+
+use crate::api::Server;
+use crate::config::Config;
+
+const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Connects your coding agents to your team's Buddies server.
 #[derive(Parser)]
@@ -16,17 +23,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Check that the Buddies server is reachable.
-    Status {
+    /// Save your team's server and your member token on this machine.
+    Login {
         /// Address of your team's server.
-        #[arg(long, env = "BUDDIES_SERVER", default_value = "http://127.0.0.1:8090")]
-        server: String,
+        #[arg(long)]
+        server: Option<String>,
     },
-}
-
-#[derive(Deserialize)]
-struct Health {
-    version: String,
+    /// Check the server and who you are signed in as.
+    Status,
 }
 
 fn main() -> ExitCode {
@@ -36,35 +40,87 @@ fn main() -> ExitCode {
             Cli::command().print_help().ok();
             ExitCode::SUCCESS
         }
-        Some(Command::Status { server }) => status(&server),
+        Some(Command::Login { server }) => login(server),
+        Some(Command::Status) => status(),
     }
 }
 
-fn status(server: &str) -> ExitCode {
-    match health(server) {
-        Ok(health) => {
-            print!(
-                "{}",
-                ui::ok(&format!("{server} is up, server {}", health.version))
-            );
-            ExitCode::SUCCESS
-        }
+fn login(server: Option<String>) -> ExitCode {
+    let mut config = Config::load();
+    config.server = Some(server.unwrap_or_else(|| config.server().to_string()));
+    let token = read_token().unwrap_or_default();
+    if token.is_empty() {
+        let hint = "Whoever runs the server creates one with: buddies-server member add NAME";
+        return fail("no token given", hint);
+    }
+    config.token = Some(token);
+
+    let server = config.server().to_string();
+    match Server::new(&config, TIMEOUT).whoami() {
+        Ok(me) => match config.save() {
+            Ok(file) => {
+                let message = format!("signed in to {server} as {}", describe(&me));
+                done(&message, &format!("saved in {}", file.display()))
+            }
+            Err(error) => fail("could not save the token", &error.to_string()),
+        },
+        Err(ureq::Error::StatusCode(401)) => fail(
+            &format!("{server} did not accept that token"),
+            "Check that you copied all of it; it starts with bud_.",
+        ),
+        Err(error) => fail(&format!("cannot reach {server}"), &error.to_string()),
+    }
+}
+
+fn status() -> ExitCode {
+    let config = Config::load();
+    let server = Server::new(&config, TIMEOUT);
+    let health = match server.health() {
+        Ok(health) => health,
         Err(error) => {
-            print!(
-                "{}",
-                ui::fail(&format!("cannot reach {server}"), &error.to_string())
-            );
-            ExitCode::FAILURE
+            let message = format!("cannot reach {}", config.server());
+            return fail(&message, &error.to_string());
+        }
+    };
+    let up = format!("{} is up, server {}", config.server(), health.version);
+    if config.token.is_none() {
+        return done(&up, "You are not signed in. Run: buddies login");
+    }
+    match server.whoami() {
+        Ok(me) => done(&up, &format!("signed in as {}", describe(&me))),
+        Err(_) => {
+            print!("{}", ui::ok(&up));
+            fail("the saved token was not accepted", "Run: buddies login")
         }
     }
 }
 
-fn health(server: &str) -> Result<Health, ureq::Error> {
-    ureq::get(format!("{}/health", server.trim_end_matches('/')))
-        .config()
-        .timeout_global(Some(Duration::from_secs(3)))
-        .build()
-        .call()?
-        .body_mut()
-        .read_json()
+/// The token typed without echo, or the first line of piped input.
+fn read_token() -> io::Result<String> {
+    let token = if io::stdin().is_terminal() {
+        rpassword::prompt_password("\n  token: ")?
+    } else {
+        let mut line = String::new();
+        io::stdin().lock().read_line(&mut line)?;
+        line
+    };
+    Ok(token.trim().to_string())
+}
+
+fn describe(member: &api::Member) -> String {
+    if member.teams.is_empty() {
+        member.name.clone()
+    } else {
+        format!("{} ({})", member.name, member.teams.join(", "))
+    }
+}
+
+fn done(message: &str, detail: &str) -> ExitCode {
+    print!("{}", ui::ok_with(message, detail));
+    ExitCode::SUCCESS
+}
+
+fn fail(message: &str, hint: &str) -> ExitCode {
+    print!("{}", ui::fail(message, hint));
+    ExitCode::FAILURE
 }
