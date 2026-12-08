@@ -39,6 +39,8 @@ enum Command {
     Status,
     /// See what agents are working on in this repo right now.
     Who,
+    /// Read the messages agents sent you in this repo.
+    Inbox,
     /// Read the lessons in this repo that only their author has checked so far.
     Pending,
     /// Confirm a lesson another member's agent wrote, after checking it yourself.
@@ -66,6 +68,7 @@ fn main() -> ExitCode {
         Some(Command::Login { server }) => login(server),
         Some(Command::Status) => status(),
         Some(Command::Who) => who(),
+        Some(Command::Inbox) => inbox(),
         Some(Command::Pending) => pending(),
         Some(Command::Confirm { id }) => confirm(&id),
         Some(Command::Setup { agent }) => connect(agent),
@@ -149,6 +152,35 @@ fn who() -> ExitCode {
             _ => "changing files".to_string(),
         };
         print!("{}", ui::entry(&title, &[doing, listed(&each.paths)]));
+    }
+    ExitCode::SUCCESS
+}
+
+fn inbox() -> ExitCode {
+    let (repo, config) = match here() {
+        Ok(here) => here,
+        Err(failed) => return failed,
+    };
+    let messages = match Server::new(&config, TIMEOUT).inbox(&repo.remote) {
+        Ok(messages) => messages,
+        Err(error) => return refused(&config, error),
+    };
+    if messages.is_empty() {
+        let nothing = "No agent sent you a message in this repo this week.";
+        print!("{}", ui::entry(nothing, &[]));
+    }
+    for each in messages {
+        let whom = if each.everyone { "everyone" } else { "you" };
+        let unread = if each.read {
+            ""
+        } else {
+            " · your agents have not read it"
+        };
+        let when = ui::ago(each.minutes);
+        let title = format!("{} to {whom} · {when}{unread}", each.sender);
+        let text = each.text.unwrap_or_default();
+        let lines: Vec<String> = text.lines().map(String::from).collect();
+        print!("{}", ui::entry(&title, &lines));
     }
     ExitCode::SUCCESS
 }

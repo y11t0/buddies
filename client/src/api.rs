@@ -89,13 +89,21 @@ struct Working {
 }
 
 /// A note a teammate's agent sent to the member's agents, or to everyone
-/// working in the repo: what a hook is told of it, which is never what it says.
+/// working in the repo. A hook is never given `text`.
 #[derive(Deserialize)]
 pub struct Message {
     pub id: String,
     pub sender: String,
     pub everyone: bool,
+    pub text: Option<String>,
     pub minutes: u64,
+    /// Whether one of the member's agents has read it.
+    pub read: bool,
+}
+
+#[derive(Deserialize)]
+struct Inbox {
+    messages: Vec<Message>,
 }
 
 impl Server {
@@ -143,6 +151,15 @@ impl Server {
         let request = request.header("Authorization", self.bearer());
         let found: Lessons = request.call()?.body_mut().read_json()?;
         Ok(found.lessons)
+    }
+
+    /// The messages sent to the member in the repo these last days. Looking reads none of them.
+    pub fn inbox(&self, repo: &str) -> Result<Vec<Message>, ureq::Error> {
+        let request = self.agent.get(format!("{}/inbox", self.url));
+        let request = request.query("repo", repo);
+        let request = request.header("Authorization", self.bearer());
+        let found: Inbox = request.call()?.body_mut().read_json()?;
+        Ok(found.messages)
     }
 
     pub fn confirm(&self, id: &str) -> Result<Lesson, ureq::Error> {

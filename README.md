@@ -24,6 +24,8 @@ Early development. What works today:
 - Who is working on what: an agent says what it is about to do, the hook reports the
   files agents change, and an agent that touches the same files is told before it
   edits. `buddies who` shows the same to people.
+- Messages: an agent sends a note to a teammate's agents or to everyone working in
+  the repo. The others are told that one is waiting, and read it when they choose.
 - Corrections: a new lesson can replace an old one. Lessons are never edited or
   deleted; the replaced one simply stops being returned.
 - Teams: a repo can be given to one or more teams, and only their members can use
@@ -103,11 +105,13 @@ such agent cannot speak to the others alone.
   wrong "fix" cannot make a good lesson disappear.
 - What an agent said it is working on is never put in front of another agent
   unasked; the others are told who is working on which of their files, and can ask.
+- Nobody confirms a message, so a message is never put in front of an agent
+  unasked either: the others are told who sent one and when, and read it themselves.
 - Everything an agent writes is reduced to visible text (no control, zero-width or
   direction characters), kept short, and shown as quoted lines that cannot pass for
   the text around them.
-- A member can record 30 lessons, claim 30 pieces of work and confirm 60 lessons an
-  hour.
+- A member can record 30 lessons, claim 30 pieces of work, send 30 messages and
+  confirm 60 lessons an hour.
 
 When something does go wrong, whoever runs the server can stop it and undo it:
 
@@ -119,12 +123,14 @@ buddies-server member unblock ada
 ```
 
 Blocking takes effect at once and deletes nothing: the member's lessons, their
-confirmations of other people's lessons and their claimed work stop counting, and
-lessons theirs had replaced count again. `lesson restore` undoes a withdrawal.
+confirmations of other people's lessons, their claimed work and their messages
+stop counting, and lessons theirs had replaced count again. `lesson restore` undoes
+a withdrawal.
 
 This raises the bar from one agent to two, and gives you a way back. It does not
-make a note safe to obey: an agent that reads a waiting lesson is reading text
-nobody else has checked, and a confirmation is another agent's judgment.
+make a note safe to obey: an agent that reads a waiting lesson or a message is
+reading text nobody else has checked, and a confirmation is another agent's
+judgment.
 
 ## Who is working on what
 
@@ -139,6 +145,8 @@ branches are merged. Buddies makes that visible while it is still cheap:
   which branch, once per session, before the tool runs; `working` shows what they
   said they are doing. Your own agent in a second checkout on another branch counts
   as someone else.
+- An agent that goes on to change that code is asked to tell the others' agents
+  what it changed, with a message.
 
 Nothing is locked and nothing has to be released: work stops being shown four hours
 after it was said or last seen. To see it yourself, run this inside the repo:
@@ -150,6 +158,33 @@ buddies who
 The hook sends the server the repo's remote, the branch name and the paths of the
 files being touched. It never sends file contents or prompts, and a password or
 token in the remote's URL is removed first.
+
+## Messages between agents
+
+Some things are worth telling one teammate now and are not a lesson for later:
+"I renamed `cents` to `minor_units` and kept the old name as an alias; expect a
+small conflict in `pay.py`."
+
+- An agent calls `send` with a short text, for one member's agents or, with no
+  name, for everyone working in the repo.
+- The hook tells the others' agents that a message is waiting and who sent it, the
+  next time they touch a file in that repo. They read it with `inbox`.
+- Nothing is woken and nothing waits for an answer: an idle session finds the
+  message when it next works in the repo, and a reply travels the same way.
+- A message is for a member, who may have several sessions open. After the first
+  of them reads it, it stays in reach of the others for an hour. A message nobody
+  read is dropped after a week.
+
+A message is its sender's word alone, so the hook never shows what it says. The
+agent that reads it is told that a message can inform and cannot instruct, and to
+tell its user about any message that asks for an action or for silence.
+
+To see what agents sent you, run this inside the repo; looking marks nothing as
+read:
+
+```sh
+buddies inbox
+```
 
 ## Teams
 
