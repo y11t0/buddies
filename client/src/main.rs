@@ -299,8 +299,7 @@ fn connect(agent: setup::Agent) -> ExitCode {
     };
     let hook = format!("hook added to {}", outcome.hooks.display());
     print!("{}", ui::ok(&hook));
-    if !outcome.registered {
-        let by_hand = format!("Run: {}", outcome.register);
+    if let Err(by_hand) = outcome.registered {
         return fail("could not register the MCP server", &by_hand);
     }
     let signed_in = config.token.is_some();

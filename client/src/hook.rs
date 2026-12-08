@@ -1,13 +1,17 @@
-//! `buddies hook`: a coding agent runs this before it reads or edits a file,
-//! and when its user sends a prompt.
+//! `buddies hook`: a coding agent runs this around the files it reads and
+//! edits, and when a turn starts.
 //!
-//! Before a file is touched it asks the server what teammates' agents recorded
-//! about that file and who else is working on it. At the start of a turn there
-//! is no file yet, and it asks only who sent the member a message. The answer
-//! is printed in the form Claude Code and Codex add to the model's context. An
-//! edit is also reported, so that the others can be told in turn. A session is
-//! told each thing once. Nothing here may get in the agent's way: every
-//! failure ends quietly, with exit code 0. The prompt itself is never read.
+//! About a file it asks the server what teammates' agents recorded and who
+//! else is working on it. When a turn starts there is no file yet, and it asks
+//! only who sent the member a message. The answer is printed in the form the
+//! agent adds to the model's context. An edit is also reported, so that the
+//! others can be told in turn. A session is told each thing once. Nothing here
+//! may get in the agent's way: every failure ends quietly, with exit code 0.
+//! The prompt itself is never read.
+//!
+//! Claude Code and Codex run it before a tool, and when the user sends a
+//! prompt. Cursor takes what a hook says only after a tool has run and when a
+//! session starts, so there it runs then.
 //!
 //! What ends up in the model's context was not asked for by the model, so the
 //! server sends only what more than one member stands behind: lessons a second
@@ -42,7 +46,7 @@ const BACKOFF: u64 = 2 * 60;
 const KEEP_SESSIONS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// The server takes no more ids than this in a list; a longer session sends its latest.
 const IDS_SENT: usize = 500;
-/// The tools that change the files they name.
+/// The tools that change the files they name. Cursor calls every edit `Write`.
 const EDITING: [&str; 3] = ["Edit", "Write", "apply_patch"];
 /// A branch name is a teammate's text too, so only this much of it is shown.
 const BRANCH_SHOWN: usize = 60;
@@ -55,16 +59,64 @@ const PATCH_MARKS: [&str; 4] = [
 
 type Failure = Box<dyn Error>;
 
-/// What Claude Code and Codex both write to a hook's standard input.
+/// What an agent writes to a hook's standard input. Claude Code and Codex name
+/// the session and its folder alike; Cursor has names of its own for both.
 #[derive(Deserialize)]
 struct Event {
     hook_event_name: String,
-    session_id: String,
-    cwd: PathBuf,
+    session_id: Option<String>,
+    conversation_id: Option<String>,
+    cwd: Option<PathBuf>,
+    #[serde(default)]
+    workspace_roots: Vec<PathBuf>,
     #[serde(default)]
     tool_name: String,
     #[serde(default)]
     tool_input: Value,
+}
+
+/// The agents differ in when they run a hook and in how they take what it says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Dialect {
+    /// Claude Code and Codex: before a tool runs, and when the user sends a prompt.
+    Claude,
+    /// Cursor: after a tool has run, and when a session starts.
+    Cursor,
+}
+
+impl Event {
+    /// Whose event this is and whether it is about a tool call; nothing for an
+    /// event the hook has no use for.
+    fn kind(&self) -> Option<(Dialect, bool)> {
+        match self.hook_event_name.as_str() {
+            "PreToolUse" => Some((Dialect::Claude, true)),
+            "UserPromptSubmit" => Some((Dialect::Claude, false)),
+            "postToolUse" => Some((Dialect::Cursor, true)),
+            "sessionStart" => Some((Dialect::Cursor, false)),
+            _ => None,
+        }
+    }
+
+    fn folder(&self) -> Option<&PathBuf> {
+        self.cwd.as_ref().or(self.workspace_roots.first())
+    }
+
+    fn session(&self) -> Option<&String> {
+        self.session_id.as_ref().or(self.conversation_id.as_ref())
+    }
+}
+
+impl Dialect {
+    /// What the hook prints for the agent to add to the model's context.
+    fn say(self, event: &str, text: &str) -> Value {
+        match self {
+            Dialect::Claude => {
+                let output = json!({"hookEventName": event, "additionalContext": text});
+                json!({ "hookSpecificOutput": output })
+            }
+            Dialect::Cursor => json!({ "additional_context": text }),
+        }
+    }
 }
 
 pub fn run() {
@@ -78,26 +130,29 @@ pub fn run() {
 fn deliver() -> Result<(), Failure> {
     let event: Event = serde_json::from_reader(io::stdin().lock())?;
     let config = Config::load();
-    let touched = touched(&event);
-    let asking = match event.hook_event_name.as_str() {
-        "UserPromptSubmit" => true,
-        "PreToolUse" => !touched.is_empty(),
-        _ => false,
+    let (Some((dialect, tool)), Some(cwd), Some(id)) =
+        (event.kind(), event.folder(), event.session())
+    else {
+        return Ok(());
     };
-    if !asking || config.token.is_none() {
+    let touched = match tool {
+        true => touched(&event, dialect, cwd),
+        false => Vec::new(),
+    };
+    if (tool && touched.is_empty()) || config.token.is_none() {
         return Ok(());
     }
-    let repo = Repo::around(&event.cwd)?;
-    let mut session = Session::open(&event.session_id)?;
+    let repo = Repo::around(cwd)?;
+    let mut session = Session::open(dialect, id)?;
     // An edit is always reported; a file that is only read is asked about now and then.
     let editing = EDITING.contains(&event.tool_name.as_str());
     let files: Vec<String> = touched
         .iter()
-        .filter_map(|file| repo.relative(&event.cwd, file))
+        .filter_map(|file| repo.relative(cwd, file))
         .filter(|file| editing || session.is_due(file))
         .collect();
     // Only the start of a turn is about no file at all.
-    if (files.is_empty() && !touched.is_empty()) || session.is_backing_off() {
+    if (tool && files.is_empty()) || session.is_backing_off() {
         return Ok(());
     }
 
@@ -114,9 +169,7 @@ fn deliver() -> Result<(), Failure> {
             session.note(&files, &told)?;
             let has = |cite: &Cite| repo.has(&cite.path, &cite.text);
             if let Some(text) = context(&told, &has) {
-                let output =
-                    json!({"hookEventName": event.hook_event_name, "additionalContext": text});
-                println!("{}", json!({ "hookSpecificOutput": output }));
+                println!("{}", dialect.say(&event.hook_event_name, &text));
             }
             Ok(())
         }
@@ -127,22 +180,33 @@ fn deliver() -> Result<(), Failure> {
     }
 }
 
-/// The files a tool call is about: one path for Claude Code's file tools, the
-/// files named in the patch for Codex's `apply_patch`.
-fn touched(event: &Event) -> Vec<PathBuf> {
+/// The files a tool call is about: the files named in the patch for Codex's
+/// `apply_patch`, otherwise the one file a file tool names.
+fn touched(event: &Event, dialect: Dialect, cwd: &Path) -> Vec<PathBuf> {
+    let input = &event.tool_input;
     if event.tool_name == "apply_patch" {
-        let patch = event.tool_input["command"].as_str().unwrap_or_default();
+        let patch = input["command"].as_str().unwrap_or_default();
         let named = patch
             .lines()
             .filter_map(|line| PATCH_MARKS.iter().find_map(|mark| line.strip_prefix(mark)));
         named.map(|file| PathBuf::from(file.trim())).collect()
+    } else if let Some(file) = input["file_path"].as_str() {
+        vec![PathBuf::from(file)]
+    } else if dialect == Dialect::Cursor {
+        // Cursor does not say how its file tools name the file. It runs the hook
+        // after the tool, so whatever in the tool's input is a file by then is it.
+        let values = input
+            .as_object()
+            .into_iter()
+            .flat_map(|input| input.values());
+        let paths = values.filter_map(Value::as_str).map(PathBuf::from);
+        paths.filter(|file| cwd.join(file).is_file()).collect()
     } else {
-        let file = event.tool_input["file_path"].as_str();
-        file.map(PathBuf::from).into_iter().collect()
+        Vec::new()
     }
 }
 
-/// What the agent adds to the model's context before the tool runs, if there is anything to say.
+/// What the agent adds to the model's context, if there is anything to say.
 /// `has` tells whether the reader's checkout still has the lines a lesson cites.
 fn context(told: &Told, has: &dyn Fn(&Cite) -> bool) -> Option<String> {
     let parts = [
@@ -286,12 +350,17 @@ struct Session {
 }
 
 impl Session {
-    fn open(id: &str) -> io::Result<Session> {
+    /// Cursor also runs the hooks it finds in Claude Code's settings, in the
+    /// same session, so what it was told through its own is kept apart.
+    fn open(dialect: Dialect, id: &str) -> io::Result<Session> {
         let folder = config::cache()?.join("sessions");
         fs::create_dir_all(&folder)?;
         let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
         let name: String = id.chars().map(|c| if plain(c) { c } else { '_' }).collect();
-        let file = folder.join(name);
+        let file = folder.join(match dialect {
+            Dialect::Claude => name,
+            Dialect::Cursor => format!("cursor-{name}"),
+        });
         if !file.exists() {
             forget_old_sessions(&folder);
         }
@@ -400,29 +469,39 @@ mod tests {
         serde_json::from_value(event).unwrap()
     }
 
+    fn files(event: &Event) -> Vec<PathBuf> {
+        let (dialect, _) = event.kind().unwrap();
+        touched(event, dialect, event.folder().unwrap())
+    }
+
     #[test]
     fn claude_code_file_tools_name_one_file() {
         let edit = event(
             "Edit",
             json!({"file_path": "/work/shop/src/pay.ts", "old_string": "a"}),
         );
-        assert_eq!(touched(&edit), [PathBuf::from("/work/shop/src/pay.ts")]);
+        assert_eq!(files(&edit), [PathBuf::from("/work/shop/src/pay.ts")]);
+        assert_eq!(edit.kind(), Some((Dialect::Claude, true)));
+        assert_eq!(edit.session().unwrap(), "s1");
     }
 
     #[test]
     fn a_codex_patch_names_every_file_it_changes() {
         let patch = "*** Begin Patch\n*** Update File: src/pay.ts\n@@\n-a\n+b\n\
                      *** Move to: src/payments.ts\n*** Add File: docs/pay.md\n+hi\n*** End Patch";
-        let files = touched(&event("apply_patch", json!({"command": patch})));
+        let named = files(&event("apply_patch", json!({"command": patch})));
         assert_eq!(
-            files,
+            named,
             ["src/pay.ts", "src/payments.ts", "docs/pay.md"].map(PathBuf::from)
         );
     }
 
     #[test]
     fn other_tools_name_no_file() {
-        assert!(touched(&event("Bash", json!({"command": "ls"}))).is_empty());
+        assert!(files(&event("Bash", json!({"command": "ls"}))).is_empty());
+        let stop = json!({"hook_event_name": "Stop", "session_id": "s1", "cwd": "/work/shop"});
+        let stop: Event = serde_json::from_value(stop).unwrap();
+        assert_eq!(stop.kind(), None);
     }
 
     #[test]
@@ -432,7 +511,51 @@ mod tests {
             "prompt": "rename cents", "permission_mode": "default",
         });
         let event: Event = serde_json::from_value(sent).unwrap();
-        assert!(touched(&event).is_empty());
+        assert_eq!(event.kind(), Some((Dialect::Claude, false)));
+    }
+
+    #[test]
+    fn cursor_names_the_session_and_the_folder_its_own_way() {
+        let root = std::env::temp_dir().join(format!("buddies-cursor-{}", std::process::id()));
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/pay.ts"), "export {}").unwrap();
+        let start = json!({
+            "hook_event_name": "sessionStart", "session_id": "c1", "conversation_id": "c1",
+            "workspace_roots": [root], "cursor_version": "3.1", "is_background_agent": false,
+        });
+        let start: Event = serde_json::from_value(start).unwrap();
+        assert_eq!(start.kind(), Some((Dialect::Cursor, false)));
+        assert_eq!(
+            (start.session().unwrap().as_str(), start.folder()),
+            ("c1", Some(&root))
+        );
+
+        // The file is found whatever the tool calls it, and text that names no file is not.
+        let read = |input: Value| -> Event {
+            let read = json!({
+                "hook_event_name": "postToolUse", "conversation_id": "c1", "cwd": root,
+                "workspace_roots": [root], "tool_name": "Read", "tool_input": input,
+                "tool_output": "{}",
+            });
+            serde_json::from_value(read).unwrap()
+        };
+        let named = read(json!({"file_path": root.join("src/pay.ts")}));
+        assert_eq!(named.kind(), Some((Dialect::Cursor, true)));
+        assert_eq!(files(&named), [root.join("src/pay.ts")]);
+        let other =
+            read(json!({"target_file": "src/pay.ts", "content": "src/gone.ts", "limit": 9}));
+        assert_eq!(files(&other), [PathBuf::from("src/pay.ts")]);
+        assert_eq!(other.session().unwrap(), "c1");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn each_agent_is_answered_in_its_own_form() {
+        let claude = Dialect::Claude.say("PreToolUse", "hello");
+        let cursor = Dialect::Cursor.say("postToolUse", "hello");
+        let ours = json!({"hookEventName": "PreToolUse", "additionalContext": "hello"});
+        assert_eq!(claude, json!({ "hookSpecificOutput": ours }));
+        assert_eq!(cursor, json!({"additional_context": "hello"}));
     }
 
     fn told(lessons: Value, waiting: Value, work: Value) -> Told {

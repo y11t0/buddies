@@ -16,8 +16,8 @@ Early development. What works today:
 - `remember`: an agent records a lesson (a pitfall and its fix, a decision, a
   convention, an environment fact) for a repo.
 - `search`: any teammate's agent finds the current lessons for that repo.
-- Delivery: before an agent reads or edits a file, it is given the lessons recorded
-  about that file, without having to search. Works in Claude Code and Codex.
+- Delivery: when an agent reads or edits a file, it is given the lessons recorded
+  about that file, without having to search. Works in Claude Code, Codex and Cursor.
 - A second pair of eyes: a lesson is given to other agents unasked only after a
   member other than its author has confirmed it, so one agent gone wrong cannot
   speak to the rest alone.
@@ -65,12 +65,14 @@ Then connect the agents you use:
 ```sh
 buddies setup claude
 buddies setup codex
+buddies setup cursor
 ```
 
 `setup` registers the server with the agent over MCP and adds a hook to the agent's
 own settings, to run when you send a prompt and before the agent reads or edits a
-file. Codex asks you to review a new hook once (type `/hooks`), and its MCP
-connection reads the token from the `BUDDIES_TOKEN` environment variable.
+file. Codex asks you to review a new hook once (type `/hooks`). Codex and Cursor
+read the token for their MCP connection from the `BUDDIES_TOKEN` environment
+variable.
 
 Any other MCP client works with the URL `http://localhost:8090/mcp` and the header
 `Authorization: Bearer <token>`.
@@ -90,9 +92,15 @@ together with the file.
 - The hook never holds the agent up. When the server is slow or down it gives up
   quietly within two seconds and leaves the server alone for a couple of minutes.
 
-Codex reads files through shell commands, which do not say which file they are
-about, so in Codex lessons arrive when it edits a file. Cursor and other clients
-can use the MCP tools; hook delivery for them is not there yet.
+The agents differ in what their hooks allow:
+
+- Codex reads files through shell commands, which do not say which file they are
+  about, so in Codex lessons arrive when it edits a file.
+- Cursor adds what a hook says only after a tool has run and when a session
+  starts. There a lesson arrives right after the file is read or edited, and
+  what waits for you is announced when a session starts. This follows Cursor's
+  hook documentation and has not been tried in Cursor itself yet.
+- Other MCP clients can use the tools; hook delivery for them is not there yet.
 
 ## One agent gone wrong
 
@@ -198,7 +206,8 @@ small conflict in `pay.py`."
   name, for everyone working in the repo.
 - The hook tells the others' agents that a message is waiting and who sent it, when
   their user next sends a prompt in that repo or when they next touch a file
-  there, whichever comes first. They read it with `inbox`.
+  there, whichever comes first (in Cursor, when a session starts in place of
+  the prompt). They read it with `inbox`.
 - Nothing is woken and nothing waits for an answer: an idle session finds the
   message with its user's next prompt, and a reply travels the same way.
 - A message is for a member, who may have several sessions open. After the first

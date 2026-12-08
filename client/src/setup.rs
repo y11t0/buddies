@@ -17,95 +17,123 @@ pub enum Agent {
     Claude,
     /// OpenAI Codex CLI
     Codex,
+    /// Cursor
+    Cursor,
 }
 
 pub struct Outcome {
     /// The file the hook was written to.
     pub hooks: PathBuf,
-    /// The command that registers the MCP server, and whether running it worked.
-    pub register: String,
-    pub registered: bool,
+    /// Whether the MCP server was registered, or else what to do by hand.
+    pub registered: Result<(), String>,
     pub next: &'static str,
 }
 
+type Registration = (&'static str, &'static [&'static str], Vec<String>);
+
 pub fn run(agent: Agent, server: &str) -> Result<Outcome, Box<dyn Error>> {
     let buddies = env::current_exe()?.display().to_string();
-    let hooks = agent.hooks_file()?;
-    add_hooks(&hooks, agent.matcher(), &format!("\"{buddies}\" hook"))?;
+    let folder = agent.folder()?;
+    let hooks = folder.join(agent.hooks_file());
+    add_hooks(&hooks, agent, &format!("\"{buddies}\" hook"))?;
 
-    let program = agent.program();
-    let add = agent.register(&format!("{server}/mcp"), &buddies);
-    Command::new(program).args(agent.unregister()).output().ok();
-    let registered = Command::new(program).args(&add).output();
+    let url = format!("{server}/mcp");
+    let registered = match agent.register(&url, &buddies) {
+        Some((program, remove, add)) => {
+            Command::new(program).args(remove).output().ok();
+            let added = Command::new(program).args(&add).output();
+            let typed: Vec<String> = add.iter().map(|arg| quoted(arg)).collect();
+            match added.is_ok_and(|output| output.status.success()) {
+                true => Ok(()),
+                false => Err(format!("Run: {program} {}", typed.join(" "))),
+            }
+        }
+        // Cursor has no command for it: the server goes in its `mcp.json`.
+        None => add_server(&folder.join("mcp.json"), &url).map_err(|error| error.to_string()),
+    };
     Ok(Outcome {
         hooks,
-        register: std::iter::once(program.to_string())
-            .chain(add.iter().map(|arg| quoted(arg)))
-            .collect::<Vec<_>>()
-            .join(" "),
-        registered: registered.is_ok_and(|output| output.status.success()),
+        registered,
         next: agent.next(),
     })
 }
 
 impl Agent {
-    fn program(self) -> &'static str {
-        match self {
-            Agent::Claude => "claude",
-            Agent::Codex => "codex",
-        }
-    }
-
-    /// Both agents keep hooks in the same JSON shape, in different files.
-    fn hooks_file(self) -> io::Result<PathBuf> {
-        let (variable, folder, file) = match self {
-            Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"),
-            Agent::Codex => ("CODEX_HOME", ".codex", "hooks.json"),
+    /// Where the agent keeps its user's configuration.
+    fn folder(self) -> io::Result<PathBuf> {
+        let (variable, folder) = match self {
+            Agent::Claude => (Some("CLAUDE_CONFIG_DIR"), ".claude"),
+            Agent::Codex => (Some("CODEX_HOME"), ".codex"),
+            Agent::Cursor => (None, ".cursor"),
         };
-        let folder = match env::var_os(variable) {
-            Some(custom) => PathBuf::from(custom),
-            None => config::home()?.join(folder),
-        };
-        Ok(folder.join(file))
-    }
-
-    /// The tools that name the files they touch.
-    fn matcher(self) -> &'static str {
-        match self {
-            Agent::Claude => "Read|Edit|Write",
-            Agent::Codex => "apply_patch",
+        match variable.and_then(env::var_os) {
+            Some(custom) => Ok(PathBuf::from(custom)),
+            None => Ok(config::home()?.join(folder)),
         }
     }
 
-    fn unregister(self) -> &'static [&'static str] {
+    fn hooks_file(self) -> &'static str {
         match self {
-            Agent::Claude => &["mcp", "remove", "--scope", "user", "buddies"],
-            Agent::Codex => &["mcp", "remove", "buddies"],
+            Agent::Claude => "settings.json",
+            Agent::Codex | Agent::Cursor => "hooks.json",
         }
     }
 
-    fn register(self, url: &str, buddies: &str) -> Vec<String> {
-        let args: Vec<&str> = match self {
+    /// When the agent is to run the hook: around the tools that name the files
+    /// they touch, and when a turn starts. Claude Code and Codex share a shape
+    /// and take what a hook says before a tool runs; Cursor has its own shape
+    /// and takes it only after one, and at the start of a session.
+    fn hooks(self, command: &str) -> [(&'static str, Value); 2] {
+        let hook = json!({"type": "command", "command": command, "timeout": 5});
+        let before = |tools: &str| json!({"matcher": tools, "hooks": [hook]});
+        match self {
+            Agent::Claude => [
+                ("PreToolUse", before("Read|Edit|Write")),
+                ("UserPromptSubmit", json!({"hooks": [hook]})),
+            ],
+            Agent::Codex => [
+                ("PreToolUse", before("apply_patch")),
+                ("UserPromptSubmit", json!({"hooks": [hook]})),
+            ],
+            Agent::Cursor => [
+                (
+                    "postToolUse",
+                    json!({"command": command, "matcher": "Read|Write", "timeout": 5}),
+                ),
+                ("sessionStart", json!({"command": command, "timeout": 5})),
+            ],
+        }
+    }
+
+    /// The agent's program with what it takes to drop an earlier registration
+    /// of the MCP server and to add this one, where the agent has such commands.
+    fn register(self, url: &str, buddies: &str) -> Option<Registration> {
+        match self {
             // Claude Code asks `buddies headers` for the token each time it connects.
             Agent::Claude => {
                 let helper = format!("\"{buddies}\" headers");
                 let entry = json!({"type": "http", "url": url, "headersHelper": helper});
                 let entry = entry.to_string();
-                return ["mcp", "add-json", "--scope", "user", "buddies", &entry]
-                    .map(String::from)
-                    .to_vec();
+                let remove = &["mcp", "remove", "--scope", "user", "buddies"];
+                let add = ["mcp", "add-json", "--scope", "user", "buddies", &entry];
+                Some(("claude", remove, add.map(String::from).to_vec()))
             }
-            Agent::Codex => vec![
-                "mcp",
-                "add",
-                "buddies",
-                "--url",
-                url,
-                "--bearer-token-env-var",
-                "BUDDIES_TOKEN",
-            ],
-        };
-        args.into_iter().map(String::from).collect()
+            Agent::Codex => {
+                let token = "--bearer-token-env-var";
+                let add = [
+                    "mcp",
+                    "add",
+                    "buddies",
+                    "--url",
+                    url,
+                    token,
+                    "BUDDIES_TOKEN",
+                ];
+                let remove = &["mcp", "remove", "buddies"];
+                Some(("codex", remove, add.map(String::from).to_vec()))
+            }
+            Agent::Cursor => None,
+        }
     }
 
     fn next(self) -> &'static str {
@@ -115,49 +143,81 @@ impl Agent {
                 "Codex runs a new hook only after you review it: type /hooks in Codex once.\n    \
                  Its MCP connection reads your token from BUDDIES_TOKEN; export it in your shell profile."
             }
+            Agent::Cursor => {
+                "Restart Cursor to pick it up.\n    \
+                 Its MCP connection reads your token from BUDDIES_TOKEN; export it in your shell profile."
+            }
         }
     }
 }
 
-/// Add our hook to the agent's file, replacing an earlier one and keeping
-/// everything else. It runs before the tools `matcher` names, and when the
-/// user sends a prompt.
-fn add_hooks(file: &Path, matcher: &str, command: &str) -> Result<(), Box<dyn Error>> {
-    let mut settings: Value = match fs::read_to_string(file) {
+/// Add our hooks to the agent's file, replacing earlier ones of ours and
+/// keeping everything else.
+fn add_hooks(file: &Path, agent: Agent, command: &str) -> Result<(), Box<dyn Error>> {
+    let mut settings = read(file)?;
+    if matches!(agent, Agent::Cursor) && settings["version"].is_null() {
+        settings["version"] = json!(1);
+    }
+    let unknown = || format!("{} has hooks in a shape we do not know", file.display());
+    let hooks = object(&mut settings, "hooks").ok_or_else(unknown)?;
+    for (event, group) in agent.hooks(command) {
+        let groups = &mut hooks[event];
+        if groups.is_null() {
+            *groups = json!([]);
+        }
+        let groups = groups.as_array_mut().ok_or_else(unknown)?;
+        groups.retain(|group| !is_ours(group));
+        groups.push(group);
+    }
+    write(file, &settings)
+}
+
+/// Add the server to Cursor's `mcp.json`, next to any others. The file is not
+/// private, so the token stays out of it: Cursor reads it from the environment.
+fn add_server(file: &Path, url: &str) -> Result<(), Box<dyn Error>> {
+    let mut settings = read(file)?;
+    let unknown = || format!("{} has servers in a shape we do not know", file.display());
+    let servers = object(&mut settings, "mcpServers").ok_or_else(unknown)?;
+    let headers = json!({"Authorization": "Bearer ${env:BUDDIES_TOKEN}"});
+    servers["buddies"] = json!({"url": url, "headers": headers});
+    write(file, &settings)
+}
+
+/// An agent's JSON file as an object; an empty one for a file that is not there.
+fn read(file: &Path) -> Result<Value, Box<dyn Error>> {
+    let settings: Value = match fs::read_to_string(file) {
         Ok(text) => serde_json::from_str(&text)
             .map_err(|error| format!("{} is not valid JSON: {error}", file.display()))?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => json!({}),
         Err(error) => return Err(error.into()),
     };
-    let hook = json!({"type": "command", "command": command, "timeout": 5});
-    let ours = [
-        ("PreToolUse", json!({"matcher": matcher, "hooks": [hook]})),
-        ("UserPromptSubmit", json!({"hooks": [hook]})),
-    ];
-    for (event, group) in ours {
-        let groups = &mut settings["hooks"][event];
-        if groups.is_null() {
-            *groups = json!([]);
-        }
-        let groups = groups
-            .as_array_mut()
-            .ok_or_else(|| format!("{} has hooks in a shape we do not know", file.display()))?;
-        groups.retain(|group| !is_ours(group));
-        groups.push(group);
+    match settings.is_object() {
+        true => Ok(settings),
+        false => Err(format!("{} is not a JSON object", file.display()).into()),
     }
+}
 
+fn write(file: &Path, settings: &Value) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(file.parent().unwrap_or(file))?;
-    fs::write(file, serde_json::to_string_pretty(&settings)? + "\n")?;
+    fs::write(file, serde_json::to_string_pretty(settings)? + "\n")?;
     Ok(())
 }
 
+/// The object under `key` of an object, made if it is not there yet.
+fn object<'a>(settings: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+    let inner = &mut settings[key];
+    if inner.is_null() {
+        *inner = json!({});
+    }
+    inner.is_object().then_some(inner)
+}
+
+/// Whether a hook entry runs `buddies hook`, in either agent's shape.
 fn is_ours(group: &Value) -> bool {
-    let hooks = group["hooks"].as_array();
-    hooks.is_some_and(|hooks| {
-        hooks.iter().any(|hook| {
-            let command = hook["command"].as_str().unwrap_or_default();
-            command.contains("buddies") && command.ends_with(" hook")
-        })
+    let nested = group["hooks"].as_array().into_iter().flatten();
+    std::iter::once(group).chain(nested).any(|hook| {
+        let command = hook["command"].as_str().unwrap_or_default();
+        command.contains("buddies") && command.ends_with(" hook")
     })
 }
 
@@ -182,8 +242,8 @@ mod tests {
         let before = json!({"model": "opus", "hooks": {"PreToolUse": [theirs.clone()]}});
         fs::write(&file, before.to_string()).unwrap();
 
-        add_hooks(&file, "Read", "\"/old/buddies\" hook").unwrap();
-        add_hooks(&file, "Read|Edit|Write", "\"/usr/bin/buddies\" hook").unwrap();
+        add_hooks(&file, Agent::Codex, "\"/old/buddies\" hook").unwrap();
+        add_hooks(&file, Agent::Claude, "\"/usr/bin/buddies\" hook").unwrap();
 
         let after: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
         let ours = json!({"type": "command", "command": "\"/usr/bin/buddies\" hook", "timeout": 5});
@@ -198,9 +258,51 @@ mod tests {
         let file = env::temp_dir().join(format!("buddies-broken-{}.json", std::process::id()));
         fs::write(&file, "{ // comment").unwrap();
 
-        assert!(add_hooks(&file, "Read", "buddies hook").is_err());
+        assert!(add_hooks(&file, Agent::Claude, "buddies hook").is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), "{ // comment");
+        for unknown in ["[]", "{\"hooks\": []}", "{\"hooks\": {\"PreToolUse\": {}}}"] {
+            fs::write(&file, unknown).unwrap();
+            assert!(add_hooks(&file, Agent::Claude, "buddies hook").is_err());
+            assert_eq!(fs::read_to_string(&file).unwrap(), unknown);
+        }
         fs::remove_file(&file).ok();
+    }
+
+    #[test]
+    fn cursor_gets_its_own_shape_of_hooks_and_the_server_without_the_token() {
+        let folder = env::temp_dir().join(format!("buddies-cursor-setup-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let (hooks, servers) = (folder.join("hooks.json"), folder.join("mcp.json"));
+        let theirs = json!({"command": "./format.sh"});
+        let before = json!({"version": 1, "hooks": {"afterFileEdit": [theirs]}});
+        fs::write(&hooks, before.to_string()).unwrap();
+        fs::write(
+            &servers,
+            json!({"mcpServers": {"db": {"command": "npx"}}}).to_string(),
+        )
+        .unwrap();
+
+        for _ in 0..2 {
+            add_hooks(&hooks, Agent::Cursor, "\"/usr/bin/buddies\" hook").unwrap();
+            add_server(&servers, "http://127.0.0.1:8090/mcp").unwrap();
+        }
+
+        let after: Value = serde_json::from_str(&fs::read_to_string(&hooks).unwrap()).unwrap();
+        let command = "\"/usr/bin/buddies\" hook";
+        let ours = json!({
+            "afterFileEdit": [theirs],
+            "postToolUse": [{"command": command, "matcher": "Read|Write", "timeout": 5}],
+            "sessionStart": [{"command": command, "timeout": 5}],
+        });
+        assert_eq!(after, json!({"version": 1, "hooks": ours}));
+        let after: Value = serde_json::from_str(&fs::read_to_string(&servers).unwrap()).unwrap();
+        let headers = json!({"Authorization": "Bearer ${env:BUDDIES_TOKEN}"});
+        let buddies = json!({"url": "http://127.0.0.1:8090/mcp", "headers": headers});
+        assert_eq!(
+            after,
+            json!({"mcpServers": {"db": {"command": "npx"}, "buddies": buddies}})
+        );
+        fs::remove_dir_all(&folder).ok();
     }
 
     #[test]
