@@ -1,0 +1,30 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: buddies
+      POSTGRES_PASSWORD: buddies
+      POSTGRES_DB: buddies
+    ports:
+      - "5432:5432"
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "buddies"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  server:
+    build: ./server
+    environment:
+      BUDDIES_DATABASE_URL: postgresql://buddies:buddies@db:5432/buddies
+      BUDDIES_HOST: 0.0.0.0
+    ports:
+      - "8090:8090"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db:
