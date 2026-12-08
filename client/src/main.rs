@@ -3,6 +3,7 @@ mod config;
 mod hook;
 mod repo;
 mod setup;
+mod signin;
 mod triggers;
 mod ui;
 
@@ -30,11 +31,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Save your team's server and your member token on this machine.
+    /// Sign in to your team's server and save your member token on this machine.
     Login {
         /// Address of your team's server.
         #[arg(long)]
         server: Option<String>,
+        /// Paste a token even where the server signs people in through the browser.
+        #[arg(long)]
+        token: bool,
     },
     /// Check the server and who you are signed in as.
     Status,
@@ -51,6 +55,8 @@ enum Command {
     },
     /// Connect a coding agent: add the hook and register the MCP server.
     Setup { agent: setup::Agent },
+    /// Print your member token, for an agent that reads it from BUDDIES_TOKEN.
+    Token,
     /// Run by an agent's hook, with the hook event on standard input.
     #[command(hide = true)]
     Hook,
@@ -66,7 +72,7 @@ fn main() -> ExitCode {
             Cli::command().print_help().ok();
             ExitCode::SUCCESS
         }
-        Some(Command::Login { server }) => login(server),
+        Some(Command::Login { server, token }) => login(server, token),
         Some(Command::Status) => status(),
         Some(Command::Who) => who(),
         Some(Command::Inbox) => inbox(),
@@ -77,21 +83,40 @@ fn main() -> ExitCode {
             hook::run();
             ExitCode::SUCCESS
         }
-        Some(Command::Headers) => headers(),
+        Some(Command::Token) => saved_token(str::to_string),
+        Some(Command::Headers) => {
+            saved_token(|token| json!({"Authorization": format!("Bearer {token}")}).to_string())
+        }
     }
 }
 
-fn login(server: Option<String>) -> ExitCode {
+fn login(server: Option<String>, pasted: bool) -> ExitCode {
     let mut config = Config::load();
     config.server = Some(server.unwrap_or_else(|| config.server().to_string()));
-    let token = read_token().unwrap_or_default();
+    let server = config.server().to_string();
+
+    // A token on standard input is a script signing in, with no browser to send anywhere.
+    let agent = signin::agent();
+    let offer = match pasted || !io::stdin().is_terminal() {
+        true => None,
+        false => signin::offered(&agent, &server),
+    };
+    let token = match offer {
+        Some(offer) => match signin::through_browser(&agent, &offer, show_page) {
+            Ok(token) => token,
+            Err(why) => {
+                let message = format!("{server} did not sign you in");
+                return fail(&message, &why.to_string());
+            }
+        },
+        None => read_token().unwrap_or_default(),
+    };
     if token.is_empty() {
         let hint = "Whoever runs the server creates one with: buddies-server member add NAME";
         return fail("no token given", hint);
     }
     config.token = Some(token);
 
-    let server = config.server().to_string();
     match Server::new(&config, TIMEOUT).whoami() {
         Ok(me) => match config.save() {
             Ok(file) => {
@@ -315,10 +340,11 @@ fn connect(agent: setup::Agent) -> ExitCode {
     done("MCP server registered", next)
 }
 
-fn headers() -> ExitCode {
+/// Print the saved token as a program reading our output wants it.
+fn saved_token(shown: impl Fn(&str) -> String) -> ExitCode {
     match Config::load().token {
         Some(token) => {
-            println!("{}", json!({"Authorization": format!("Bearer {token}")}));
+            println!("{}", shown(&token));
             ExitCode::SUCCESS
         }
         None => {
@@ -326,6 +352,11 @@ fn headers() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn show_page(page: &str) {
+    let title = "Sign in in the browser that opens. If none does, go to:";
+    print!("{}", ui::entry(title, &[page.to_string()]));
 }
 
 /// The token typed without echo, or the first line of piped input.

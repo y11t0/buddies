@@ -144,11 +144,13 @@ impl Agent {
             Agent::Claude => "Start a new Claude Code session to pick it up.",
             Agent::Codex => {
                 "Codex runs a new hook only after you review it: type /hooks in Codex once.\n    \
-                 Its MCP connection reads your token from BUDDIES_TOKEN; export it in your shell profile."
+                 Its MCP connection reads your token from BUDDIES_TOKEN: put this in your shell profile.\n    \
+                 export BUDDIES_TOKEN=$(buddies token)"
             }
             Agent::Cursor => {
                 "Restart Cursor to pick it up.\n    \
-                 Its MCP connection reads your token from BUDDIES_TOKEN; export it in your shell profile."
+                 Its MCP connection reads your token from BUDDIES_TOKEN: put this in your shell profile.\n    \
+                 export BUDDIES_TOKEN=$(buddies token)"
             }
         }
     }

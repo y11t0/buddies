@@ -38,7 +38,8 @@ Early development. What works today:
   its memory.
 - Wider lessons: one that holds beyond a repo can be recorded for a team or for
   everyone, and is found from any repo.
-- Personal tokens, with a read-only option.
+- Personal tokens, with a read-only option, and sign-in with a company account
+  through any OpenID Connect provider.
 
 ## Quick start
 
@@ -56,7 +57,8 @@ docker compose exec server buddies-server member add ada
 
 On each developer's machine, install the client and sign in with that member's
 token. `login` asks for the token; add `--server URL` when the server is not on
-this machine.
+this machine. A server can let people sign in with their company account
+instead: see [Signing in with a company account](#signing-in-with-a-company-account).
 
 ```sh
 cargo install --path client
@@ -76,7 +78,8 @@ own settings, to run when you send a prompt, before the agent reads or edits a
 file, and around the commands it runs. Codex asks you to review a new hook once
 (type `/hooks`). Codex and Cursor
 read the token for their MCP connection from the `BUDDIES_TOKEN` environment
-variable.
+variable; `export BUDDIES_TOKEN=$(buddies token)` in your shell profile sets it
+to the one `login` saved.
 
 Claude Code can take the same hook and server as a plugin instead; use the plugin
 or `setup claude`, not both. From a clone of this repo:
@@ -161,7 +164,7 @@ When something does go wrong, whoever runs the server can stop it and undo it:
 
 ```sh
 buddies-server lesson list --by ada      # what did their agents write?
-buddies-server member block ada          # refuse the token, stop serving all of it
+buddies-server member block ada          # refuse their tokens, stop serving all of it
 buddies-server lesson withdraw --by ada  # or withdraw single lessons by id
 buddies-server member unblock ada
 ```
@@ -282,6 +285,64 @@ Most lessons are about one repo. When a lesson holds beyond the repo it was lear
 in (a fact about staging, a company-wide convention), an agent can record it for
 one of its teams or for `everyone`. A team's lessons reach its members in whatever
 repo they work; `everyone`'s reach all members.
+
+## Signing in with a company account
+
+A member is whoever holds a token that `member add` printed. A server can also
+let people sign in with the account they have at work, through any identity
+provider that speaks OpenID Connect: Google Workspace, Okta, Microsoft Entra,
+Keycloak and the like.
+
+Register an application with the provider, of the kind that has a client secret
+(often called a web application), and allow it the redirect URI
+`<BUDDIES_URL>/auth/callback`. Then start the server with these set; `compose.yaml`
+passes them on from your shell or from a `.env` file beside it:
+
+```sh
+BUDDIES_URL=https://buddies.acme.dev      # where browsers and agents reach the server
+BUDDIES_OIDC_ISSUER=https://accounts.google.com
+BUDDIES_OIDC_CLIENT_ID=...
+BUDDIES_OIDC_CLIENT_SECRET=...
+```
+
+The issuer is the address whose `/.well-known/openid-configuration` describes the
+provider. The server reads it when it starts and does not start without it.
+`BUDDIES_URL` has to be https, except on localhost.
+
+Say which address each member signs in with:
+
+```sh
+buddies-server member add ada --email ada@acme.dev
+buddies-server member email grace grace@acme.dev    # for a member who is already there
+```
+
+Now `buddies login` opens the browser instead of asking for a token. Whoever signs
+in is the member with their address. Someone the provider knows and you did not
+add gets nothing, and so does an address the provider says nobody verified.
+
+Signing in gives that machine a member token of its own, the kind `member add`
+prints, and from there on nothing differs: the hook and the agents use the token
+that `login` saved. It follows that:
+
+- A token does not end when the provider's session does. Removing someone at the
+  provider stops them from signing in again; `buddies-server member block NAME`
+  is what stops the tokens they have.
+- `buddies-server member token NAME` replaces every token a member has with one
+  new one, for a lost laptop or a token that got out.
+- `buddies login --token` still takes a pasted token, and so does piped input,
+  for a machine without a browser.
+- An MCP client that can sign in by itself (OAuth) may do so against the same
+  server. The answer is sent only to localhost, so it has to run on the machine
+  of whoever signs in.
+
+The provider is asked for `openid` and `email` and nothing else. Entra does not
+say whether an address is verified; give it your own tenant's issuer
+(`https://login.microsoftonline.com/TENANT_ID/v2.0`), where the addresses are
+your directory's.
+
+So far this has been run against a stand-in provider only: by the tests, and by
+hand with `buddies login`. It has not been run against Google, Okta or Entra
+themselves yet.
 
 ## Layout
 
