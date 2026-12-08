@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Annotated
 from uuid import UUID
 
 from fastmcp import FastMCP
@@ -13,7 +14,8 @@ from starlette.responses import JSONResponse
 
 from buddies.auth import require
 from buddies.core.identity import normalize_remote
-from buddies.core.models import READ, WRITE, NoAccess
+from buddies.core.models import READ, WRITE, NoAccess, Path, TooMany
+from buddies.core.text import Line
 from buddies.store import records, work
 
 
@@ -21,8 +23,8 @@ class Touch(BaseModel):
     """The files an agent is about to read or edit, and what its session was already told."""
 
     repo: str
-    branch: str = ""
-    files: list[str] = Field(min_length=1, max_length=50)
+    branch: Annotated[Line, Field(max_length=200, pattern=r"^\S*$")] = ""
+    files: list[Path] = Field(min_length=1, max_length=50)
     editing: bool = False
     seen: list[UUID] = Field(default=[], max_length=500)
 
@@ -69,3 +71,5 @@ def _refusals() -> Iterator[None]:
         raise HTTPException(422, str(error)) from None
     except NoAccess as error:
         raise HTTPException(403, f"this repo is limited to: {', '.join(error.teams)}") from None
+    except TooMany as error:
+        raise HTTPException(429, f"one member may do this {error.limit} times an hour") from None

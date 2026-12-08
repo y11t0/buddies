@@ -7,8 +7,9 @@ from pydantic import Field
 
 from buddies.auth import current_member
 from buddies.core.identity import normalize_remote
-from buddies.core.models import READ, WRITE, NoAccess, Work
-from buddies.mcp.repo import Repo, no_access
+from buddies.core.models import READ, WRITE, NoAccess, Path, TooMany, Work
+from buddies.core.text import Line
+from buddies.mcp.common import Repo, no_access, too_many
 from buddies.store import work
 
 
@@ -16,9 +17,9 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
     @mcp.tool(auth=require_scopes(WRITE))
     async def claim(
         repo: Repo,
-        summary: Annotated[str, Field(min_length=1, max_length=200, description="The task in one sentence.")],
+        summary: Annotated[Line, Field(min_length=1, max_length=200, description="The task in one sentence.")],
         paths: Annotated[
-            list[str], Field(max_length=20, description="The files or folders you expect to change, from the repo root.")
+            list[Path], Field(max_length=20, description="The files or folders you expect to change, from the repo root.")
         ] = [],
     ) -> list[Work]:
         """Tell your teammates' agents what you are about to work on in this repo.
@@ -38,6 +39,8 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
                 return [each for each in await work.everyone(conn, member, normalize_remote(repo)) if not each.yours]
         except NoAccess as error:
             raise no_access(error) from None
+        except TooMany as error:
+            raise too_many(error) from None
 
     @mcp.tool(auth=require_scopes(READ))
     async def working(repo: Repo) -> list[Work]:

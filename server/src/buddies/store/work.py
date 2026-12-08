@@ -8,7 +8,7 @@ from psycopg.rows import class_row
 
 from buddies.core.models import Member, Work
 from buddies.core.paths import covers
-from buddies.store import teams
+from buddies.store import limits, teams
 
 # Work is shown this long after it was said or last seen, then ignored. Agents
 # cannot be trusted to say when they are done, so nothing has to be released.
@@ -59,6 +59,7 @@ order by w.at desc, w.id desc
 async def claim(conn: AsyncConnection, member: Member, remote: str, summary: str, paths: list[str]) -> None:
     """Say what a member's agent is about to work on in the repo."""
     await teams.check(conn, member, remote)
+    await limits.check(conn, member, "claims")
     await conn.execute(_CLAIM, {"remote": remote, "member_id": member.id, "summary": summary, "paths": paths})
 
 

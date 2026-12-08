@@ -8,8 +8,18 @@ from pydantic import Field
 
 from buddies.auth import current_member
 from buddies.core.identity import normalize_remote
-from buddies.core.models import EVERYONE, READ, WRITE, CannotSupersede, NewRecord, NoAccess, NotYourTeam, Record
-from buddies.mcp.repo import Repo, no_access
+from buddies.core.models import (
+    EVERYONE,
+    READ,
+    WRITE,
+    CannotSupersede,
+    NewRecord,
+    NoAccess,
+    NotYourTeam,
+    Record,
+    TooMany,
+)
+from buddies.mcp.common import Repo, no_access, too_many
 from buddies.store import records
 
 
@@ -72,3 +82,5 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
             ) from None
         except NoAccess as error:
             raise no_access(error) from None
+        except TooMany as error:
+            raise too_many(error) from None

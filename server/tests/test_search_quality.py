@@ -3,7 +3,7 @@ from psycopg import AsyncConnection
 
 from buddies.core.models import Kind, Member, NewRecord
 from buddies.core.search import searchable
-from buddies.store import records
+from buddies.store import limits, records
 from search_cases import LESSONS, QUERIES, SUPERSEDES
 
 pytestmark = pytest.mark.anyio
@@ -13,7 +13,10 @@ pytestmark = pytest.mark.anyio
 REQUIRED_FIRST = 40
 
 
-async def test_the_right_lesson_comes_first_for_nearly_every_query(conn: AsyncConnection, ada: Member) -> None:
+async def test_the_right_lesson_comes_first_for_nearly_every_query(
+    conn: AsyncConnection, ada: Member, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.HOURLY, "records", ("author_id", "created_at", len(LESSONS)))
     ids = {}
     for key, repo, summary, detail in sorted(LESSONS, key=lambda lesson: lesson[0] in SUPERSEDES):
         lesson = NewRecord(kind=Kind.PITFALL, summary=summary, detail=detail, supersedes=ids.get(SUPERSEDES.get(key)))

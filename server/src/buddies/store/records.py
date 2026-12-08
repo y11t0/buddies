@@ -7,7 +7,7 @@ from psycopg.rows import class_row
 from buddies.core.models import EVERYONE, CannotSupersede, Member, NewRecord, NotYourTeam, Record
 from buddies.core.paths import covers
 from buddies.core.search import searchable
-from buddies.store import teams
+from buddies.store import limits, teams
 
 # The repo row is created on a repo's first lesson; a lesson for a team or for everyone has none.
 _INSERT = """
@@ -73,6 +73,7 @@ async def remember(
         place = {"remote": None, "team_id": await teams.id_of(conn, team)}
     else:
         raise NotYourTeam(team)
+    await limits.check(conn, author, "records")
 
     text = searchable(" ".join([new.summary, new.detail, *new.paths]))
     params = new.model_dump() | place | {"author_id": author.id, "text": text}

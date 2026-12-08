@@ -1,8 +1,11 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Annotated
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+from buddies.core.text import Block, Line
 
 READ = "memory:read"
 WRITE = "memory:write"
@@ -29,14 +32,17 @@ class Team(BaseModel):
     repos: list[str]
 
 
+Path = Annotated[Line, Field(min_length=1, max_length=200)]
+
+
 class NewRecord(BaseModel):
     """A lesson as an agent writes it. Kept short because it is injected into other agents' context."""
 
     kind: Kind
-    summary: str = Field(min_length=1, max_length=200)
-    detail: str = Field(min_length=1, max_length=1500)
-    paths: list[str] = []
-    evidence: str | None = Field(default=None, max_length=500)
+    summary: Line = Field(min_length=1, max_length=200)
+    detail: Block = Field(min_length=1, max_length=1500)
+    paths: list[Path] = Field(default=[], max_length=20)
+    evidence: Line | None = Field(default=None, max_length=500)
     supersedes: UUID | None = None
 
 
@@ -81,3 +87,11 @@ class NoAccess(Exception):
 
 class Unknown(Exception):
     """No team or member has this name."""
+
+
+class TooMany(Exception):
+    """A member wrote more in an hour than one member may."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(limit)
+        self.limit = limit
