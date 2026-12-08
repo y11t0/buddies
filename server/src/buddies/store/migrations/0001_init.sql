@@ -12,9 +12,10 @@ create table repos (
     created_at timestamptz not null default now()
 );
 
+-- "everyone" is how a lesson for all members is addressed, so no team may take the name.
 create table teams (
     id uuid primary key default uuidv7(),
-    name text not null unique,
+    name text not null unique check (name <> 'everyone'),
     created_at timestamptz not null default now()
 );
 
@@ -33,12 +34,15 @@ create table team_repos (
     primary key (team_id, repo)
 );
 
--- Lessons are append-only. A lesson is replaced by a newer row pointing at it;
--- the unique constraint lets exactly one row replace it, and the composite
--- foreign key keeps the replacement inside the same repo.
+-- Lessons are append-only. A lesson is about one repo, or holds across one
+-- team's work, or with neither set holds for everyone; `scope_id` names that
+-- one place. A lesson is replaced by a newer row pointing at it: the unique
+-- constraint lets exactly one row replace it, and the composite foreign key
+-- keeps the replacement in the same place.
 create table records (
     id uuid primary key default uuidv7(),
-    repo_id uuid not null references repos,
+    repo_id uuid references repos,
+    team_id uuid references teams,
     author_id uuid not null references members,
     kind text not null,
     summary text not null,
@@ -48,8 +52,11 @@ create table records (
     supersedes_id uuid unique,
     created_at timestamptz not null default now(),
     search tsvector not null,
-    unique (repo_id, id),
-    foreign key (repo_id, supersedes_id) references records (repo_id, id)
+    scope_id uuid generated always as
+        (coalesce(repo_id, team_id, '00000000-0000-0000-0000-000000000000')) stored,
+    check (repo_id is null or team_id is null),
+    unique (scope_id, id),
+    foreign key (scope_id, supersedes_id) references records (scope_id, id)
 );
 
 create index records_search on records using gin (search);

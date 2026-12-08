@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 READ = "memory:read"
 WRITE = "memory:write"
+EVERYONE = "everyone"
 
 
 class Kind(StrEnum):
@@ -45,10 +46,17 @@ class Record(NewRecord):
     id: UUID
     author: str
     created_at: datetime
+    team: str | None = Field(
+        default=None, description="Empty for a lesson about this repo; otherwise the team it holds for, or `everyone`."
+    )
 
 
 class CannotSupersede(Exception):
-    """The record to replace is missing from this repo or has already been replaced."""
+    """The record to replace is in another repo or team, or has already been replaced."""
+
+
+class NotYourTeam(Exception):
+    """A lesson was addressed to a team its author is not in."""
 
 
 class NoAccess(Exception):

@@ -20,6 +20,8 @@ Early development. What works today:
   deleted; the replaced one simply stops being returned.
 - Teams: a repo can be given to one or more teams, and only their members can use
   its memory.
+- Wider lessons: one that holds beyond a repo can be recorded for a team or for
+  everyone, and is found from any repo.
 - Personal tokens, with a read-only option.
 
 ## Quick start
@@ -62,6 +64,11 @@ buddies-server team grant mobile github.com/acme-mobile/
 
 The last line gives `mobile` every repo below that owner. Run these the way
 `member add` is run above; `buddies-server team --help` lists the rest.
+
+Most lessons are about one repo. When a lesson holds beyond the repo it was learned
+in (a fact about staging, a company-wide convention), an agent can record it for
+one of its teams or for `everyone`. A team's lessons reach its members in whatever
+repo they work; `everyone`'s reach all members.
 
 ## Layout
 

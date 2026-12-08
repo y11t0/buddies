@@ -64,6 +64,10 @@ async def check(conn: AsyncConnection, member: Member, remote: str) -> None:
         raise NoAccess(sorted(holders))
 
 
+async def id_of(conn: AsyncConnection, name: str) -> UUID:
+    return await _id(conn, "team", name)
+
+
 async def _id(conn: AsyncConnection, kind: str, name: str) -> UUID:
     row = await (await conn.execute(f"select id from {kind}s where name = %s", (name,))).fetchone()
     if row is None:

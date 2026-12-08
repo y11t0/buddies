@@ -15,7 +15,7 @@ from buddies.app import create_app
 from buddies.banner import banner
 from buddies.config import Settings
 from buddies.core.identity import normalize_grant
-from buddies.core.models import READ, WRITE, Unknown
+from buddies.core.models import EVERYONE, READ, WRITE, Unknown
 from buddies.store import members, teams
 from buddies.store.schema import migrate
 
@@ -99,6 +99,8 @@ def member_list() -> None:
 @team.command(name="add")
 def team_add(name: str) -> None:
     """Create a team."""
+    if name == EVERYONE:
+        _fail(f"[bold]{EVERYONE}[/] already means all members; pick another name")
     _run(lambda conn: teams.add(conn, name), taken=f"a team named [bold]{name}[/] already exists")
     _done(f"team [bold]{name}[/] created")
 
