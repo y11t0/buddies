@@ -1,8 +1,11 @@
+from uuid import UUID
+
 from psycopg import AsyncConnection
 from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from psycopg.rows import class_row
 
 from buddies.core.models import EVERYONE, CannotSupersede, Member, NewRecord, NotYourTeam, Record
+from buddies.core.paths import covers
 from buddies.core.search import searchable
 from buddies.store import teams
 
@@ -19,10 +22,7 @@ values ((select id from repo), %(team_id)s, %(author_id)s, %(kind)s, %(summary)s
 returning id, created_at
 """
 
-# A reader gets the repo's lessons together with those of their teams and of everyone.
-# Only current lessons are returned: a row that another row points at is hidden.
-# The query terms are OR-ed, so a lesson matching more of them ranks higher.
-_SEARCH = """
+_LESSONS = """
 select r.id, r.kind, r.summary, r.detail, r.paths, r.evidence, r.supersedes_id as supersedes,
        case when r.repo_id is null then coalesce(t.name, %(everyone)s) end as team,
        m.name as author, r.created_at
@@ -30,6 +30,14 @@ from records r
 join members m on m.id = r.author_id
 left join repos p on p.id = r.repo_id
 left join teams t on t.id = r.team_id
+"""
+
+# A reader gets the repo's lessons together with those of their teams and of everyone.
+# Only current lessons are returned: a row that another row points at is hidden.
+# The query terms are OR-ed, so a lesson matching more of them ranks higher.
+_SEARCH = (
+    _LESSONS
+    + """
 cross join (select replace(plainto_tsquery('english', %(query)s)::text, '&', '|')::tsquery as terms) q
 where (p.remote = %(remote)s or (r.repo_id is null and (r.team_id is null or t.name = any(%(teams)s))))
   and r.search @@ q.terms
@@ -37,6 +45,19 @@ where (p.remote = %(remote)s or (r.repo_id is null and (r.team_id is null or t.n
 order by ts_rank(r.search, q.terms) desc, r.id desc
 limit %(limit)s
 """
+)
+
+# The repo's current lessons that name files, newest first; which files they cover is decided in Python.
+_ANCHORED = (
+    _LESSONS
+    + """
+where p.remote = %(remote)s
+  and cardinality(r.paths) > 0
+  and r.id <> all(%(seen)s::uuid[])
+  and not exists (select from records newer where newer.supersedes_id = r.id)
+order by r.id desc
+"""
+)
 
 
 async def remember(
@@ -69,3 +90,16 @@ async def search(conn: AsyncConnection, reader: Member, remote: str, query: str,
     async with conn.cursor(row_factory=class_row(Record)) as cur:
         await cur.execute(_SEARCH, params)
         return await cur.fetchall()
+
+
+async def anchored(
+    conn: AsyncConnection, reader: Member, remote: str, files: list[str], seen: list[UUID], limit: int
+) -> list[Record]:
+    """Lessons whose `paths` cover one of these files, leaving out the ones the reader's session already got."""
+    await teams.check(conn, reader, remote)
+    async with conn.cursor(row_factory=class_row(Record)) as cur:
+        await cur.execute(_ANCHORED, {"remote": remote, "seen": seen, "everyone": EVERYONE})
+        found = [
+            record async for record in cur if any(covers(entry, file) for entry in record.paths for file in files)
+        ]
+    return found[:limit]

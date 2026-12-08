@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 
@@ -23,13 +24,19 @@ def database_url() -> str:
     with connect(ADMIN_URL, autocommit=True) as admin:
         admin.execute(f"drop database if exists {TEST_DATABASE} with (force)")
         admin.execute(f"create database {TEST_DATABASE}")
-    return make_conninfo(ADMIN_URL, dbname=TEST_DATABASE)
+    url = make_conninfo(ADMIN_URL, dbname=TEST_DATABASE)
+    asyncio.run(_migrate(url))
+    return url
+
+
+async def _migrate(url: str) -> None:
+    async with await AsyncConnection.connect(url) as conn:
+        await migrate(conn)
 
 
 @pytest.fixture
 async def conn(database_url: str) -> AsyncIterator[AsyncConnection]:
     async with await AsyncConnection.connect(database_url) as conn:
-        await migrate(conn)
         await conn.execute("truncate members, repos, teams cascade")
         yield conn
 

@@ -1,5 +1,6 @@
 from fastmcp.server.auth import AccessToken, TokenVerifier
 from fastmcp.server.dependencies import get_access_token
+from starlette.exceptions import HTTPException
 from psycopg_pool import AsyncConnectionPool
 
 from buddies.core.models import Member
@@ -31,3 +32,13 @@ def current_member() -> Member:
     """The person whose token made the current request."""
     token = get_access_token()
     return Member(id=token.subject, name=token.client_id, scopes=token.scopes, teams=token.claims["teams"])
+
+
+def require(scope: str) -> Member:
+    """The member behind a plain HTTP request, which unlike an MCP call is not checked before it gets here."""
+    token = get_access_token()
+    if token is None:
+        raise HTTPException(401, "a member token is required", {"WWW-Authenticate": "Bearer"})
+    if scope not in token.scopes:
+        raise HTTPException(403, f"this token lacks {scope}")
+    return current_member()

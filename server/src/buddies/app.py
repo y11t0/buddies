@@ -7,6 +7,7 @@ from starlette.responses import JSONResponse
 from buddies import __version__
 from buddies.auth import MemberTokens
 from buddies.config import Settings
+from buddies import rest
 from buddies.mcp import memory
 
 INSTRUCTIONS = """\
@@ -27,6 +28,7 @@ def create_app(settings: Settings) -> FastMCP:
 
     mcp = FastMCP("Buddies", INSTRUCTIONS, version=__version__, auth=MemberTokens(pool), lifespan=database)
     memory.register(mcp, pool)
+    rest.register(mcp, pool)
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(request: Request) -> JSONResponse:
