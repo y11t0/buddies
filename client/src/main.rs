@@ -1,5 +1,6 @@
 mod api;
 mod config;
+mod hook;
 mod ui;
 
 use std::io::{self, BufRead, IsTerminal};
@@ -31,6 +32,9 @@ enum Command {
     },
     /// Check the server and who you are signed in as.
     Status,
+    /// Run by an agent's hook, with the hook event on standard input.
+    #[command(hide = true)]
+    Hook,
 }
 
 fn main() -> ExitCode {
@@ -42,6 +46,10 @@ fn main() -> ExitCode {
         }
         Some(Command::Login { server }) => login(server),
         Some(Command::Status) => status(),
+        Some(Command::Hook) => {
+            hook::run();
+            ExitCode::SUCCESS
+        }
     }
 }
 

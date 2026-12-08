@@ -45,6 +45,10 @@ impl Config {
     }
 }
 
+pub fn cache() -> io::Result<PathBuf> {
+    Ok(dirs()?.cache_dir().join("buddies"))
+}
+
 fn file() -> io::Result<PathBuf> {
     Ok(dirs()?.config_dir().join("buddies").join("config.json"))
 }

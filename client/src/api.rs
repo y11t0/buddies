@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use ureq::Agent;
 
 use crate::config::Config;
@@ -21,6 +21,31 @@ pub struct Health {
 pub struct Member {
     pub name: String,
     pub teams: Vec<String>,
+}
+
+/// The files an agent is about to touch, and the lessons its session was already given.
+#[derive(Serialize)]
+pub struct Recall<'a> {
+    pub repo: &'a str,
+    pub files: &'a [String],
+    pub seen: &'a [String],
+}
+
+#[derive(Deserialize)]
+pub struct Lesson {
+    pub id: String,
+    pub kind: String,
+    pub summary: String,
+    pub detail: String,
+    pub paths: Vec<String>,
+    pub evidence: Option<String>,
+    pub author: String,
+    pub created_at: String,
+}
+
+#[derive(Deserialize)]
+struct Lessons {
+    lessons: Vec<Lesson>,
 }
 
 impl Server {
@@ -45,6 +70,13 @@ impl Server {
         let request = self.agent.get(format!("{}/whoami", self.url));
         let request = request.header("Authorization", self.bearer());
         request.call()?.body_mut().read_json()
+    }
+
+    pub fn recall(&self, ask: &Recall) -> Result<Vec<Lesson>, ureq::Error> {
+        let request = self.agent.post(format!("{}/recall", self.url));
+        let request = request.header("Authorization", self.bearer());
+        let found: Lessons = request.send_json(ask)?.body_mut().read_json()?;
+        Ok(found.lessons)
     }
 
     fn bearer(&self) -> String {
