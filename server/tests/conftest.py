@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
@@ -71,6 +72,19 @@ def http(database_url: str) -> Iterator[TestClient]:
     app = create_app(Settings(database_url=database_url)).http_app(stateless_http=True)
     with TestClient(app) as client:
         yield client
+
+
+@pytest.fixture
+def call(http: TestClient) -> Callable[..., dict]:
+    """Call a tool the way an agent does, as the member whose header is given, and return its result."""
+
+    def call(who: dict[str, str], tool: str, **arguments: object) -> dict:
+        ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+        answer = http.post("/mcp", json=ask, headers=who | {"Accept": "application/json, text/event-stream"})
+        data = next(line for line in answer.text.splitlines() if line.startswith("data: "))
+        return json.loads(data.removeprefix("data: "))["result"]
+
+    return call
 
 
 @pytest.fixture

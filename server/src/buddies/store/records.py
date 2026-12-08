@@ -4,6 +4,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 from psycopg.errors import ForeignKeyViolation
 from psycopg.rows import class_row, dict_row
+from psycopg.types.json import Jsonb
 
 from buddies.core.models import EVERYONE, CannotSupersede, Member, NewRecord, NotYourTeam, OwnLesson, Record, Unknown
 from buddies.core.paths import covers
@@ -17,14 +18,14 @@ with repo as (
     on conflict (remote) do update set remote = excluded.remote
     returning id
 )
-insert into records (repo_id, team_id, author_id, kind, summary, detail, paths, evidence, supersedes_id, search)
+insert into records (repo_id, team_id, author_id, kind, summary, detail, paths, evidence, cites, supersedes_id, search)
 values ((select id from repo), %(team_id)s, %(author_id)s, %(kind)s, %(summary)s, %(detail)s, %(paths)s,
-        %(evidence)s, %(supersedes)s, to_tsvector('english', %(text)s))
+        %(evidence)s, %(cites)s, %(supersedes)s, to_tsvector('english', %(text)s))
 returning id, created_at
 """
 
 _LESSONS = """
-select r.id, r.kind, r.summary, r.detail, r.paths, r.evidence, r.supersedes_id as supersedes,
+select r.id, r.kind, r.summary, r.detail, r.paths, r.evidence, r.cites, r.supersedes_id as supersedes,
        case when r.repo_id is null then coalesce(t.name, %(everyone)s) end as team,
        m.name as author, r.created_at, r.confirmed_by, p.remote
 from live_records r
@@ -99,8 +100,10 @@ async def remember(
         raise NotYourTeam(team)
     await limits.check(conn, author, "records")
 
-    text = searchable(" ".join([new.summary, new.detail, *new.paths]))
-    params = new.model_dump() | place | {"author_id": author.id, "text": text}
+    cited = [f"{cite.path} {cite.text}" for cite in new.cites]
+    text = searchable(" ".join([new.summary, new.detail, *new.paths, *cited]))
+    fields = new.model_dump()
+    params = fields | place | {"author_id": author.id, "text": text, "cites": Jsonb(fields["cites"])}
     try:
         async with conn.transaction():
             row = await (await conn.execute(_INSERT, params)).fetchone()

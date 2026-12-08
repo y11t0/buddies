@@ -36,6 +36,13 @@ class Team(BaseModel):
 Path = Annotated[Line, Field(min_length=1, max_length=200)]
 
 
+class Cite(BaseModel):
+    """Lines of code a lesson depends on. A reader whose checkout no longer has them is told so."""
+
+    path: Path = Field(description="The file, from the repo root.")
+    text: Block = Field(min_length=1, max_length=300, description="The lines, copied from the file exactly.")
+
+
 class NewRecord(BaseModel):
     """A lesson as an agent writes it. Kept short because it is injected into other agents' context."""
 
@@ -44,6 +51,7 @@ class NewRecord(BaseModel):
     detail: Block = Field(min_length=1, max_length=1500)
     paths: list[Path] = Field(default=[], max_length=20)
     evidence: Line | None = Field(default=None, max_length=500)
+    cites: list[Cite] = Field(default=[], max_length=3)
     supersedes: UUID | None = None
 
 

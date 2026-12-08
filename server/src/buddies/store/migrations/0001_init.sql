@@ -40,7 +40,9 @@ create table team_repos (
 -- Lessons are append-only. A lesson is about one repo, or holds across one
 -- team's work, or with neither set holds for everyone; `scope_id` names that
 -- one place. A lesson is replaced by a newer row pointing at it, and the
--- composite foreign key keeps the replacement in the same place.
+-- composite foreign key keeps the replacement in the same place. `cites` holds
+-- the lines of code a lesson depends on, as its author copied them: each
+-- reader's client looks for them in the reader's own checkout.
 create table records (
     id uuid primary key default uuidv7(),
     repo_id uuid references repos,
@@ -51,6 +53,7 @@ create table records (
     detail text not null,
     paths text[] not null,
     evidence text,
+    cites jsonb not null default '[]',
     supersedes_id uuid,
     created_at timestamptz not null default now(),
     search tsvector not null,
