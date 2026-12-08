@@ -1,0 +1,29 @@
+from fastmcp.server.auth import AccessToken, TokenVerifier
+from fastmcp.server.dependencies import get_access_token
+from psycopg_pool import AsyncConnectionPool
+
+from buddies.core.models import Member
+from buddies.store import members
+
+
+class MemberTokens(TokenVerifier):
+    """Accepts the personal tokens issued by `buddies-server member add`."""
+
+    def __init__(self, pool: AsyncConnectionPool):
+        super().__init__()
+        self._pool = pool
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        async with self._pool.connection() as conn:
+            member = await members.by_token(conn, token)
+        if member is None:
+            return None
+        return AccessToken(
+            token=token, client_id=member.name, scopes=member.scopes, subject=str(member.id)
+        )
+
+
+def current_member() -> Member:
+    """The person whose token made the current request."""
+    token = get_access_token()
+    return Member(id=token.subject, name=token.client_id, scopes=token.scopes)

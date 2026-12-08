@@ -1,0 +1,44 @@
+from datetime import datetime
+from enum import StrEnum
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+READ = "memory:read"
+WRITE = "memory:write"
+
+
+class Kind(StrEnum):
+    PITFALL = "pitfall"
+    DECISION = "decision"
+    CONVENTION = "convention"
+    ENVIRONMENT = "environment"
+
+
+class Member(BaseModel):
+    id: UUID
+    name: str
+    scopes: list[str]
+
+
+class NewRecord(BaseModel):
+    """A lesson as an agent writes it. Kept short because it is injected into other agents' context."""
+
+    kind: Kind
+    summary: str = Field(min_length=1, max_length=200)
+    detail: str = Field(min_length=1, max_length=1500)
+    paths: list[str] = []
+    evidence: str | None = Field(default=None, max_length=500)
+    supersedes: UUID | None = None
+
+
+class Record(NewRecord):
+    """A stored lesson. Records never change; a newer record replaces one by pointing at it."""
+
+    id: UUID
+    author: str
+    created_at: datetime
+
+
+class CannotSupersede(Exception):
+    """The record to replace is missing from this repo or has already been replaced."""

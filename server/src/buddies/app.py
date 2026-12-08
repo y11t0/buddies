@@ -1,0 +1,37 @@
+from fastmcp import FastMCP
+from fastmcp.server.lifespan import lifespan
+from psycopg_pool import AsyncConnectionPool
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from buddies import __version__
+from buddies.auth import MemberTokens
+from buddies.config import Settings
+from buddies.mcp import memory
+
+INSTRUCTIONS = """\
+Buddies is your team's shared memory for this codebase: lessons recorded by the
+agents of everyone working on it. Search it before working in an unfamiliar area.
+When you hit a pitfall and find the fix, or learn a decision, convention or
+environment fact that the code does not show, remember it for the others.
+"""
+
+
+def create_app(settings: Settings) -> FastMCP:
+    pool = AsyncConnectionPool(settings.database_url, open=False)
+
+    @lifespan
+    async def database(server: FastMCP):
+        async with pool:
+            yield {}
+
+    mcp = FastMCP("Buddies", INSTRUCTIONS, version=__version__, auth=MemberTokens(pool), lifespan=database)
+    memory.register(mcp, pool)
+
+    @mcp.custom_route("/health", methods=["GET"])
+    async def health(request: Request) -> JSONResponse:
+        async with pool.connection() as conn:
+            await conn.execute("select 1")
+        return JSONResponse({"status": "ok", "version": __version__})
+
+    return mcp

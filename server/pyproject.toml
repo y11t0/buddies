@@ -1,0 +1,34 @@
+[project]
+name = "buddies-server"
+version = "0.1.0"
+description = "Shared memory and coordination server for a team's coding agents"
+license = "Apache-2.0"
+authors = [
+    { name = "y11t0", email = "171605954+y11t0@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "cyclopts>=5.3",
+    "fastmcp>=4.1.6",
+    "psycopg[binary,pool]>=3.2",
+    "pydantic-settings>=2.16",
+    "rich>=15",
+]
+
+[project.scripts]
+buddies-server = "buddies.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.22,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "buddies"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
