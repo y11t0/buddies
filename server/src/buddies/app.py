@@ -8,13 +8,16 @@ from buddies import __version__
 from buddies.auth import MemberTokens
 from buddies.config import Settings
 from buddies import rest
-from buddies.mcp import memory
+from buddies.mcp import memory, work
 
 INSTRUCTIONS = """\
 Buddies is your team's shared memory for this codebase: lessons recorded by the
 agents of everyone working on it. Search it before working in an unfamiliar area.
 When you hit a pitfall and find the fix, or learn a decision, convention or
 environment fact that the code does not show, remember it for the others.
+
+It also shows what the others' agents are working on right now. When you start a
+task that will change code, claim it first, so that no two agents do the same work.
 """
 
 
@@ -28,6 +31,7 @@ def create_app(settings: Settings) -> FastMCP:
 
     mcp = FastMCP("Buddies", INSTRUCTIONS, version=__version__, auth=MemberTokens(pool), lifespan=database)
     memory.register(mcp, pool)
+    work.register(mcp, pool)
     rest.register(mcp, pool)
 
     @mcp.custom_route("/health", methods=["GET"])

@@ -51,6 +51,18 @@ class Record(NewRecord):
     )
 
 
+class Work(BaseModel):
+    """What a member's agent is doing in a repo: work it said it is doing, or files its hooks saw it change."""
+
+    id: UUID
+    member: str
+    yours: bool = Field(description="True when it is your own user's work, from another session.")
+    summary: str | None = Field(description="What the agent said it is working on; empty for files it was seen changing.")
+    paths: list[str]
+    branch: str | None = Field(description="The branch the files were changed on; empty for work that was only said.")
+    minutes: int = Field(description="How many minutes ago it was said, or the files were last changed.")
+
+
 class CannotSupersede(Exception):
     """The record to replace is in another repo or team, or has already been replaced."""
 

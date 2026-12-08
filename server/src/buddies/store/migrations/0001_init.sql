@@ -68,3 +68,33 @@ end $$;
 
 create trigger records_append_only before update or delete on records
     for each row execute function forbid_change();
+
+-- What members' agents are doing right now, in two tables. Both are advisory
+-- and short-lived: a row counts for a few hours after it was written, and
+-- nothing is ever refused because of one.
+
+-- What an agent said it is about to work on.
+create table claims (
+    id uuid primary key default uuidv7(),
+    repo_id uuid not null references repos,
+    member_id uuid not null references members,
+    summary text not null,
+    paths text[] not null,
+    created_at timestamptz not null default now()
+);
+
+create index claims_recent on claims (repo_id, created_at);
+
+-- The files an agent changed, as its hooks reported them: one row per member,
+-- branch and file, moved forward each time the file is edited again.
+create table edits (
+    id uuid primary key default uuidv7(),
+    repo_id uuid not null references repos,
+    member_id uuid not null references members,
+    branch text not null,
+    path text not null,
+    at timestamptz not null default now(),
+    unique (repo_id, member_id, branch, path)
+);
+
+create index edits_recent on edits (repo_id, at);

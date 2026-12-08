@@ -9,9 +9,8 @@ from pydantic import Field
 from buddies.auth import current_member
 from buddies.core.identity import normalize_remote
 from buddies.core.models import EVERYONE, READ, WRITE, CannotSupersede, NewRecord, NoAccess, NotYourTeam, Record
+from buddies.mcp.repo import Repo, no_access
 from buddies.store import records
-
-Repo = Annotated[str, Field(description="Git remote of the repository you are working in (`git remote get-url origin`).")]
 
 
 def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
@@ -32,7 +31,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
             async with pool.connection() as conn:
                 return await records.search(conn, current_member(), normalize_remote(repo), query, limit)
         except NoAccess as error:
-            raise _no_access(error) from None
+            raise no_access(error) from None
 
     @mcp.tool(auth=require_scopes(WRITE))
     async def remember(
@@ -72,11 +71,4 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
                 " or leave `team` empty for a lesson about this repo."
             ) from None
         except NoAccess as error:
-            raise _no_access(error) from None
-
-
-def _no_access(error: NoAccess) -> ToolError:
-    return ToolError(
-        f"This repo's memory is limited to these teams: {', '.join(error.teams)}."
-        " You are in none of them; ask whoever runs the Buddies server to add you."
-    )
+            raise no_access(error) from None

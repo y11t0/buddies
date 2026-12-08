@@ -1,5 +1,7 @@
 """Plain HTTP endpoints for the `buddies` client, which calls them from agent hooks."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from fastmcp import FastMCP
@@ -11,15 +13,17 @@ from starlette.responses import JSONResponse
 
 from buddies.auth import require
 from buddies.core.identity import normalize_remote
-from buddies.core.models import READ, NoAccess
-from buddies.store import records
+from buddies.core.models import READ, WRITE, NoAccess
+from buddies.store import records, work
 
 
-class Recall(BaseModel):
-    """The files an agent is about to touch, and the lessons its session was already given."""
+class Touch(BaseModel):
+    """The files an agent is about to read or edit, and what its session was already told."""
 
     repo: str
+    branch: str = ""
     files: list[str] = Field(min_length=1, max_length=50)
+    editing: bool = False
     seen: list[UUID] = Field(default=[], max_length=500)
 
 
@@ -29,15 +33,39 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         member = require(READ)
         return JSONResponse({"name": member.name, "teams": member.teams, "scopes": member.scopes})
 
-    @mcp.custom_route("/recall", methods=["POST"])
-    async def recall(request: Request) -> JSONResponse:
+    @mcp.custom_route("/touch", methods=["POST"])
+    async def touch(request: Request) -> JSONResponse:
+        """Lessons about the files and teammates' work on them; an edit is also noted for the others."""
         member = require(READ)
-        try:
-            ask = Recall.model_validate_json(await request.body())
+        with _refusals():
+            ask = Touch.model_validate_json(await request.body())
+            remote = normalize_remote(ask.repo)
             async with pool.connection() as conn:
-                found = await records.anchored(conn, member, normalize_remote(ask.repo), ask.files, ask.seen, limit=3)
-        except (ValidationError, ValueError) as error:
-            raise HTTPException(422, str(error)) from None
-        except NoAccess as error:
-            raise HTTPException(403, f"this repo's memory is limited to: {', '.join(error.teams)}") from None
-        return JSONResponse({"lessons": [record.model_dump(mode="json") for record in found]})
+                if ask.editing and WRITE in member.scopes:
+                    await work.edited(conn, member, remote, ask.branch, ask.files)
+                lessons = await records.anchored(conn, member, remote, ask.files, ask.seen, limit=3)
+                others = await work.near(conn, member, remote, ask.branch, ask.files, ask.seen, limit=5)
+        return JSONResponse({"lessons": _plain(lessons), "work": _plain(others)})
+
+    @mcp.custom_route("/working", methods=["GET"])
+    async def working(request: Request) -> JSONResponse:
+        member = require(READ)
+        with _refusals():
+            remote = normalize_remote(request.query_params.get("repo", ""))
+            async with pool.connection() as conn:
+                found = await work.everyone(conn, member, remote)
+        return JSONResponse({"work": _plain(found)})
+
+
+def _plain(models: list[BaseModel]) -> list[dict]:
+    return [model.model_dump(mode="json") for model in models]
+
+
+@contextmanager
+def _refusals() -> Iterator[None]:
+    try:
+        yield
+    except (ValidationError, ValueError) as error:
+        raise HTTPException(422, str(error)) from None
+    except NoAccess as error:
+        raise HTTPException(403, f"this repo is limited to: {', '.join(error.teams)}") from None

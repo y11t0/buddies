@@ -1,11 +1,15 @@
 import asyncio
 import os
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 
 import pytest
 from psycopg import AsyncConnection, connect
 from psycopg.conninfo import make_conninfo
+from starlette.testclient import TestClient
 
+from buddies.app import create_app
+from buddies.config import Settings
+from buddies.core.identity import hash_token
 from buddies.core.models import READ, WRITE, Member
 from buddies.store import members, teams
 from buddies.store.schema import migrate
@@ -57,3 +61,28 @@ def enroll(conn: AsyncConnection) -> Callable[..., Awaitable[Member]]:
 @pytest.fixture
 async def ada(enroll: Callable[..., Awaitable[Member]]) -> Member:
     return await enroll("ada")
+
+
+@pytest.fixture
+def http(database_url: str) -> Iterator[TestClient]:
+    """The server over HTTP, on an empty database."""
+    with connect(database_url) as setup:
+        setup.execute("truncate members, repos, teams cascade")
+    app = create_app(Settings(database_url=database_url)).http_app(stateless_http=True)
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def signed(http: TestClient, database_url: str) -> Callable[..., dict[str, str]]:
+    """Create a member and return the header that signs their requests."""
+
+    def signed(name: str, scopes: tuple[str, ...] = (READ, WRITE)) -> dict[str, str]:
+        with connect(database_url) as setup:
+            setup.execute(
+                "insert into members (name, token_hash, scopes) values (%s, %s, %s)",
+                (name, hash_token(f"{name}-token"), list(scopes)),
+            )
+        return {"Authorization": f"Bearer {name}-token"}
+
+    return signed

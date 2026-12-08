@@ -1,0 +1,54 @@
+from typing import Annotated
+
+from fastmcp import FastMCP
+from fastmcp.server.auth import require_scopes
+from psycopg_pool import AsyncConnectionPool
+from pydantic import Field
+
+from buddies.auth import current_member
+from buddies.core.identity import normalize_remote
+from buddies.core.models import READ, WRITE, NoAccess, Work
+from buddies.mcp.repo import Repo, no_access
+from buddies.store import work
+
+
+def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
+    @mcp.tool(auth=require_scopes(WRITE))
+    async def claim(
+        repo: Repo,
+        summary: Annotated[str, Field(min_length=1, max_length=200, description="The task in one sentence.")],
+        paths: Annotated[
+            list[str], Field(max_length=20, description="The files or folders you expect to change, from the repo root.")
+        ] = [],
+    ) -> list[Work]:
+        """Tell your teammates' agents what you are about to work on in this repo.
+
+        Call it once when you start a task that will change code, before the first
+        edit. Agents that touch the same files are told about it. Nothing is
+        locked, and it stops being shown after a few hours.
+
+        Returns what the others are working on right now. If one of them already
+        has the work you were about to start, or is changing the same code, stop
+        and tell your user before you go on.
+        """
+        member = current_member()
+        try:
+            async with pool.connection() as conn:
+                await work.claim(conn, member, normalize_remote(repo), summary, paths)
+                return [each for each in await work.everyone(conn, member, normalize_remote(repo)) if not each.yours]
+        except NoAccess as error:
+            raise no_access(error) from None
+
+    @mcp.tool(auth=require_scopes(READ))
+    async def working(repo: Repo) -> list[Work]:
+        """See what agents are working on in this repo right now.
+
+        Each entry is either work an agent said it is doing (`summary`) or files it
+        was seen changing on a branch. Use it before you pick a task, or when your
+        user asks what the others are doing.
+        """
+        try:
+            async with pool.connection() as conn:
+                return await work.everyone(conn, current_member(), normalize_remote(repo))
+        except NoAccess as error:
+            raise no_access(error) from None

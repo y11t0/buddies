@@ -1,12 +1,9 @@
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable
 
 import pytest
 from psycopg import AsyncConnection, connect
 from starlette.testclient import TestClient
 
-from buddies.app import create_app
-from buddies.config import Settings
-from buddies.core.identity import hash_token
 from buddies.core.models import READ, WRITE, Kind, Member, NewRecord, NoAccess
 from buddies.core.paths import covers
 from buddies.store import records, teams
@@ -75,14 +72,10 @@ async def test_lessons_of_a_repo_given_to_other_teams_are_withheld(conn: AsyncCo
 
 
 @pytest.fixture
-def http(database_url: str) -> Iterator[TestClient]:
-    """The server over HTTP, with one member (token `ada-token`) who recorded one lesson about the handler."""
+def as_ada(signed: Callable[..., dict[str, str]], database_url: str) -> dict[str, str]:
+    """The header that signs Ada's requests, after she recorded one lesson about the handler."""
+    header = signed("ada")
     with connect(database_url) as setup:
-        setup.execute("truncate members, repos, teams cascade")
-        setup.execute(
-            "insert into members (name, token_hash, scopes) values ('ada', %s, %s)",
-            (hash_token("ada-token"), [READ, WRITE]),
-        )
         setup.execute("insert into repos (remote) values (%s)", (SHOP,))
         setup.execute(
             "insert into records (repo_id, author_id, kind, summary, detail, paths, search)"
@@ -90,25 +83,22 @@ def http(database_url: str) -> Iterator[TestClient]:
             " from repos r, members m",
             ([HANDLER],),
         )
-    app = create_app(Settings(database_url=database_url)).http_app(stateless_http=True)
-    with TestClient(app) as client:
-        yield client
+    return header
 
 
 def test_the_client_endpoints_need_a_member_token(http: TestClient) -> None:
     ask = {"repo": SHOP, "files": [HANDLER]}
 
     assert http.get("/whoami").status_code == 401
-    assert http.post("/recall", json=ask).status_code == 401
-    assert http.post("/recall", json=ask, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert http.post("/touch", json=ask).status_code == 401
+    assert http.post("/touch", json=ask, headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert http.get("/working", params={"repo": SHOP}).status_code == 401
 
 
-def test_a_member_is_told_who_they_are_and_given_lessons_about_a_file(http: TestClient) -> None:
-    ada = {"Authorization": "Bearer ada-token"}
-
-    assert http.get("/whoami", headers=ada).json() == {"name": "ada", "teams": [], "scopes": [READ, WRITE]}
-    found = http.post("/recall", json={"repo": "git@github.com:acme/shop.git", "files": [HANDLER]}, headers=ada).json()
+def test_a_member_is_told_who_they_are_and_given_lessons_about_a_file(http: TestClient, as_ada: dict[str, str]) -> None:
+    assert http.get("/whoami", headers=as_ada).json() == {"name": "ada", "teams": [], "scopes": [READ, WRITE]}
+    found = http.post("/touch", json={"repo": "git@github.com:acme/shop.git", "files": [HANDLER]}, headers=as_ada).json()
     assert [each["summary"] for each in found["lessons"]] == ["Verify the signature on raw bytes"]
     seen = [found["lessons"][0]["id"]]
-    assert http.post("/recall", json={"repo": SHOP, "files": [HANDLER], "seen": seen}, headers=ada).json() == {"lessons": []}
-    assert http.post("/recall", json={"repo": SHOP, "files": []}, headers=ada).status_code == 422
+    assert http.post("/touch", json={"repo": SHOP, "files": [HANDLER], "seen": seen}, headers=as_ada).json()["lessons"] == []
+    assert http.post("/touch", json={"repo": SHOP, "files": []}, headers=as_ada).status_code == 422
