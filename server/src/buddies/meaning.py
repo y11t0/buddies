@@ -26,8 +26,10 @@ LESSON_WAIT = 60
 # Lessons are placed when they are written. This often, in seconds, the server
 # looks for one the model failed on or one that came back into circulation.
 LOOK_AGAIN = 300
-# The answers of a model to a text it will not take, as against one that is not there.
-WILL_NOT_TAKE = {400, 413, 422}
+# What a model answers when it has too much to do just now.
+BUSY = {429, 503}
+# A text that any model takes.
+A_WORD = "buddies"
 # What can go wrong between asking the model and having a vector.
 NO_VECTOR = (httpx2.HTTPError, LookupError, TypeError, ValueError)
 
@@ -75,7 +77,7 @@ class Meaning:
 
     async def _keep_up(self) -> None:
         try:
-            size = len(await self._embed("buddies", LESSON_WAIT))
+            size = len(await self._embed(A_WORD, LESSON_WAIT))
             logger.info("Search by meaning is on: %s gives vectors of %d numbers", self.model, size)
         except NO_VECTOR as error:
             logger.warning("Search goes by words alone until %s answers: %s", self._url, _why(error))
@@ -101,8 +103,11 @@ class Meaning:
                 try:
                     vector = Vector(self.model, await self._embed(text, LESSON_WAIT))
                 except httpx2.HTTPStatusError as error:
-                    if error.response.status_code not in WILL_NOT_TAKE:
+                    if error.response.status_code in BUSY:
                         raise
+                    # Models refuse a text in ways of their own (llama.cpp one too long for it with a 500), and a
+                    # broken one answers the same to everything. If it still places a word, it is the lesson.
+                    await self._embed(A_WORD, LESSON_WAIT)
                     logger.warning("The model will not take lesson %s: %s", record_id, _why(error))
                     self._refused.add(record_id)  # not asked again until the server starts again
                     continue

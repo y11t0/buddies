@@ -41,7 +41,7 @@ def running_model() -> Iterator[Model]:
 @pytest.fixture
 def model(running_model: Model) -> Model:
     """The model as it starts out: answering, taking any text, asked nothing yet."""
-    running_model.down, running_model.will_not_take = False, None
+    running_model.down, running_model.will_not_take = None, None
     running_model.asked.clear()
     return running_model
 
@@ -133,38 +133,51 @@ def test_meaning_reaches_no_further_than_words_do(
     assert found(call, grace, IN_OTHER_WORDS, repo=BLOG) == [CART]
 
 
+@pytest.mark.parametrize("out_of_order", [503, 500])
 def test_search_goes_by_words_while_the_model_does_not_answer(
-    http: TestClient, signed: Signed, call: Call, model: Model, database_url: str, monkeypatch: pytest.MonkeyPatch
+    http: TestClient,
+    signed: Signed,
+    call: Call,
+    model: Model,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    out_of_order: int,
 ) -> None:
     ada = signed("ada")
     call(ada, "remember", repo=SHOP, lesson=lesson(CART).model_dump(mode="json"))
     wait_for(database_url, CART)
 
-    model.down = True
+    model.down = out_of_order
     monkeypatch.setattr(meaning, "LOOK_AGAIN", 0.05)
     call(ada, "remember", repo=SHOP, lesson=lesson(PHOTOS).model_dump(mode="json"))
     assert found(call, ada, "sluggish cart") == [CART]
     assert found(call, ada, "storing a photo") == [PHOTOS]
     assert found(call, ada, IN_OTHER_WORDS) == []
 
-    # Once it answers again, the lesson written meanwhile is placed too.
-    model.down = False
+    # Once it answers again, the lesson written meanwhile is placed too: it was the model, not the lesson.
+    model.down = None
     wait_for(database_url, CART, PHOTOS)
     assert found(call, ada, "picture", limit=1) == [PHOTOS]
 
 
 def test_a_text_the_model_will_not_take_does_not_hold_up_the_rest(
-    http: TestClient, signed: Signed, call: Call, model: Model, database_url: str
+    http: TestClient, signed: Signed, call: Call, model: Model, database_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ada = signed("ada")
-    model.will_not_take = "invoice"
-    call(ada, "remember", repo=SHOP, lesson=lesson("An invoice is charged once").model_dump(mode="json"))
+    monkeypatch.setattr(meaning, "LOOK_AGAIN", 0.05)
+    model.down, model.will_not_take = 503, "invoice"
     call(ada, "remember", repo=SHOP, lesson=lesson(CART).model_dump(mode="json"))
+    call(ada, "remember", repo=SHOP, lesson=lesson("An invoice is charged once").model_dump(mode="json"))
+
+    # The model comes to the newer lesson first, and goes on from it to the older one.
+    model.down = None
     wait_for(database_url, CART)
 
     # The one it refused is still found by its words: after those the model placed, or first with every word.
     assert found(call, ada, "charged twice") == [CART, "An invoice is charged once"]
     assert found(call, ada, "charged once", limit=1) == ["An invoice is charged once"]
+    # However many times the server looks again, it does not ask about that one twice.
+    time.sleep(0.3)
     assert model.texts().count("An invoice is charged once\ndetails") == 1
 
 
