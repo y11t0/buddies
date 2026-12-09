@@ -432,9 +432,14 @@ cd ../client
 cargo run -- status
 ```
 
-A version is released by its tag: `v1.2.3`, on a commit where `client/Cargo.toml`
-and `server/pyproject.toml` say `1.2.3`, publishes the client for each platform
-and the server's image, `ghcr.io/y11t0/buddies-server`.
+A version is released from GitHub: the Version workflow, run with `patch`,
+`minor` or `major`, raises the version in `client/` and `server/`, commits and
+tags it, and publishes the client for each platform and the server's image,
+`ghcr.io/y11t0/buddies-server`. From a terminal:
+
+```sh
+gh workflow run version.yml -f raise=patch
+```
 
 ## License
 

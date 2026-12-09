@@ -1,0 +1,44 @@
+name: Version
+
+# Run by hand with the part of the version to raise, on main. It writes the new
+# version where the client and the server say it, commits and tags that in the
+# name of whoever asked, and starts the release of the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      raise:
+        description: The part of the version to raise
+        type: choice
+        options: [patch, minor, major]
+
+permissions:
+  contents: write
+  # To start the release: a tag pushed from a workflow starts nothing by itself.
+  actions: write
+
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Raise the version in the server, the client and their lock files
+        run: |
+          (cd server && uv version --bump "$RAISE" --no-sync)
+          version="$(cd server && uv version --short)"
+          sed -i "s/^version = \".*\"/version = \"$version\"/" client/Cargo.toml
+          (cd client && cargo update --workspace)
+          echo "version=$version" >> "$GITHUB_ENV"
+        env:
+          RAISE: ${{ inputs.raise }}
+      - name: Commit and tag it, and release the tag
+        run: |
+          git config user.name "$GITHUB_ACTOR"
+          git config user.email "$GITHUB_ACTOR_ID+$GITHUB_ACTOR@users.noreply.github.com"
+          git commit --all --message "Release $version"
+          git tag "v$version"
+          git push origin HEAD "v$version"
+          gh workflow run release.yml --ref "v$version"
+        env:
+          GH_TOKEN: ${{ github.token }}

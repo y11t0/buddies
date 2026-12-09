@@ -1,8 +1,9 @@
 name: Release
 
 # A tag such as v1.2.3 publishes that version: the client built for each
-# platform, as a GitHub release, and the server's image. Run by hand, it builds
-# all of it and publishes nothing.
+# platform, as a GitHub release, and the server's image. The Version workflow
+# makes the tag and starts this. Run by hand on a branch, it builds all of it and
+# publishes nothing.
 on:
   push:
     tags: ["v*"]
@@ -102,11 +103,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: buddies-*
           merge-multiple: true
       - run: sha256sum buddies-*.tar.gz > sha256sums.txt
-      - run: gh release create "$GITHUB_REF_NAME" buddies-*.tar.gz sha256sums.txt --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+      - name: Publish it, with the commits since the release before as its notes
+        run: |
+          before="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
+          git log --reverse --invert-grep --grep='^Release [0-9]' --format='- %s' ${before:+"$before.."}"$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" buddies-*.tar.gz sha256sums.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
