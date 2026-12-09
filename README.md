@@ -62,9 +62,13 @@ this machine. A server can let people sign in with their company account
 instead: see [Signing in with a company account](#signing-in-with-a-company-account).
 
 ```sh
-cargo install --path client
+curl -fsSL https://raw.githubusercontent.com/y11t0/buddies/main/install.sh | sh
 buddies login
 ```
+
+The script puts the client built for your machine in `~/.local/bin`: there is
+one for macOS and one for Linux, on Intel and on ARM. Anywhere else, or to build
+it yourself, `cargo install --path client` from a clone does the same with Rust.
 
 Then connect the agents you use:
 
@@ -420,12 +424,17 @@ themselves yet.
 docker compose up -d db
 
 cd server
+uv run ruff check
 uv run pytest
 uv run buddies-server serve
 
 cd ../client
 cargo run -- status
 ```
+
+A version is released by its tag: `v1.2.3`, on a commit where `client/Cargo.toml`
+and `server/pyproject.toml` say `1.2.3`, publishes the client for each platform
+and the server's image, `ghcr.io/y11t0/buddies-server`.
 
 ## License
 
