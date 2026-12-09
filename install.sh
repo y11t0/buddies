@@ -32,9 +32,16 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+fetch() {
+    curl -fsSL -o "$work/$1" "$from/$1" || {
+        echo "Could not download $from/$1" >&2
+        exit 1
+    }
+}
+
 archive="buddies-$target.tar.gz"
-curl -fsSL -o "$work/$archive" "$from/$archive"
-curl -fsSL -o "$work/sha256sums.txt" "$from/sha256sums.txt"
+fetch "$archive"
+fetch sha256sums.txt
 
 if command -v sha256sum >/dev/null 2>&1; then
     found="$(sha256sum "$work/$archive" | cut -d ' ' -f 1)"
