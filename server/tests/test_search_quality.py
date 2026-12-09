@@ -40,12 +40,12 @@ OTHER_WORDS = [
 ]
 
 # With an embedding model, the lessons that have every word of a query come
-# first and the rest follow by meaning. Measured on 2026-12-09 with BAAI/bge-m3,
-# by a script that ranked this way, on all the lessons at once: the right lesson
-# first, and among the first three, was 42 and 43 of 43, 15 and 24 of 32, 13 and
-# 14 of 16, 18 and 18 of 18, 10 and 10 of 10. The floors are one below. No model
-# comes with the tests: this one runs when BUDDIES_TEST_EMBEDDINGS_URL and
-# BUDDIES_TEST_EMBEDDINGS_MODEL name one.
+# first and the rest follow by meaning. Measured on 2026-12-09 by the test
+# below, with BAAI/bge-m3 in 16-bit floats behind llama.cpp's server: the right
+# lesson first, and among the first three, was 42 and 43 of 43, 15 and 24 of 32,
+# 13 and 14 of 16, 18 and 18 of 18, 10 and 10 of 10. The floors are one below.
+# No model comes with the tests: this one runs when BUDDIES_TEST_EMBEDDINGS_URL
+# and BUDDIES_TEST_EMBEDDINGS_MODEL name one.
 MODEL = {
     "embeddings_url": os.environ.get("BUDDIES_TEST_EMBEDDINGS_URL"),
     "embeddings_model": os.environ.get("BUDDIES_TEST_EMBEDDINGS_MODEL"),
@@ -105,6 +105,7 @@ async def test_what_is_found_with_an_embedding_model(
                 places.append(_place(ids[expected], [UUID(each["id"]) for each in result]))
             measured[name] = _counted(places)
 
+    print(measured)  # `pytest -rP` shows it, to whoever measures a model of their own
     required = {name: (first, among_three) for name, (_, first, among_three) in BY_MEANING.items()}
     short = {name: got for name, got in measured.items() if got[0] < required[name][0] or got[1] < required[name][1]}
     assert not short, (measured, required)

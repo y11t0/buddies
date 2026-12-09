@@ -296,22 +296,31 @@ another language than the query. A server that is given an embedding model finds
 those too.
 
 The model sits behind any API that speaks OpenAI's embeddings protocol: one you
-run yourself (Ollama, llama.cpp and text-embeddings-inference speak it) or a
-provider's.
+run yourself or a provider's. With llama.cpp, for one:
 
 ```sh
-BUDDIES_EMBEDDINGS_URL=http://localhost:11434/v1   # the address that has /embeddings below it
-BUDDIES_EMBEDDINGS_MODEL=bge-m3
-BUDDIES_EMBEDDINGS_KEY=...                         # only where the API asks for one
+llama-server -m bge-m3-FP16.gguf --embedding --ubatch-size 2048 --port 8080
 ```
+
+```sh
+BUDDIES_EMBEDDINGS_URL=http://localhost:8080/v1   # the address that has /embeddings below it
+BUDDIES_EMBEDDINGS_MODEL=bge-m3
+BUDDIES_EMBEDDINGS_KEY=...                        # only where the API asks for one
+```
+
+Left to itself llama.cpp takes a text of up to 512 tokens, and a long lesson
+full of names from code is more; `--ubatch-size 2048` takes the longest there
+can be. The server in `compose.yaml` runs in a container, where `localhost` is
+the container itself: on a Mac, a model on the same machine is at
+`http://host.docker.internal:8080/v1`.
 
 The database needs the pgvector extension, which the image in `compose.yaml` has.
 
 Lessons that have every word of a query still come first, and the rest follow by
 how near their meaning is to the query's. The model places a lesson when it is
 written, and the lessons from before when the server starts. Whenever the model
-does not answer, search goes by words as it did. A different model places every
-lesson again.
+does not answer, search goes by words as it did, and a lesson the model will not
+take is found by its words. A different model places every lesson again.
 
 What it changes, on the 42 lessons and 119 queries in
 `server/tests/search_cases.py` with `BAAI/bge-m3`, counting the queries whose
@@ -329,10 +338,16 @@ Before you turn it on:
 
 - The text of every lesson and of every search goes to the model. With a
   provider's API that is outside your network; a model you run keeps it inside.
-- The numbers with the model were measured by a script that ranks the way the
-  server does, not through a running server, and the server has been run
-  against a stand-in model only. To measure through the server with a real one,
-  run `uv run pytest` with `BUDDIES_TEST_EMBEDDINGS_URL` and
+- With a model, a search always has an answer: the nearest lessons come back
+  even when none is about the query. A limit on distance would not tell the two
+  apart. With `bge-m3` the right lesson was at a cosine distance of 0.27 to 0.61
+  from its query, and the nearest lesson to a query about nothing recorded at
+  0.51 to 0.72.
+- The numbers with the model are from a run through the server, with `bge-m3` in
+  16-bit floats behind llama.cpp's server; a search took about 20 ms on a
+  laptop. Ollama, text-embeddings-inference and the providers' APIs speak the
+  same protocol and have not been run with it. To measure a model of your own,
+  run `uv run pytest -rP` in `server/` with `BUDDIES_TEST_EMBEDDINGS_URL` and
   `BUDDIES_TEST_EMBEDDINGS_MODEL` set.
 
 ## Signing in with a company account
