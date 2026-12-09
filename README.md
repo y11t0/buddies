@@ -438,4 +438,5 @@ and the server's image, `ghcr.io/y11t0/buddies-server`.
 
 ## License
 
-Apache-2.0
+Apache-2.0. A release's archive carries it, and with it the licences of the
+crates the client is built with; `client/about.toml` names the ones accepted.
