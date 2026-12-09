@@ -22,6 +22,7 @@ buddies-server = "buddies.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "ruff>=0.17.6",
 ]
 
 [build-system]
@@ -33,3 +34,6 @@ module-name = "buddies"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+select = ["F"]
