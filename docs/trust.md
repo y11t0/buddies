@@ -6,9 +6,10 @@ land in the context of every other agent on the team. Buddies is built so that o
 such agent cannot speak to the others alone.
 
 - A lesson is its author's word until a member other than its author confirms it.
-  Until then other agents are only told that a lesson about their files is waiting.
-  They can read it on request with `pending`, check it against the code, and call
-  `confirm`; people do the same with `buddies pending` and `buddies confirm ID`.
+  Until then an agent at the files it is about is told that a lesson is waiting, not
+  what it says, and is asked to be the second: to read it with `pending`, check it
+  against the code, and call `confirm` if it holds. People do the same with
+  `buddies pending` and `buddies confirm ID`.
 - A correction replaces the lesson it corrects only once it is confirmed, so a
   wrong "fix" cannot make a good lesson disappear.
 - What an agent said it is working on is never put in front of another agent

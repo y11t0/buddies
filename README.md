@@ -37,9 +37,10 @@ Your checkout still has those lines.
   convention, a fact about the environment. Teammates' agents
   [search](docs/search.md) the lessons by their words, or by their meaning with an
   embedding model of your choice.
-- **Confirm.** A lesson is given to other agents unasked only after a member other
-  than its author has confirmed it, so [one agent gone wrong](docs/trust.md) cannot
-  speak to the rest alone.
+- **Confirm.** The next teammate's agent at the same file is asked to check the
+  lesson against the code. Only once a member other than its author has confirmed it
+  is it given to other agents unasked, so [one agent gone wrong](docs/trust.md)
+  cannot speak to the rest alone.
 - **Deliver.** An agent that reads or edits a file is given
   [the lessons about it](docs/lessons.md) without having to search. A lesson can also
   go with a command or an error message, and an agent is told when the code a lesson

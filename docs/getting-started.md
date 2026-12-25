@@ -55,6 +55,15 @@ own settings, to run when you send a prompt, before the agent reads or edits a
 file, and around the commands it runs. [Lessons](lessons.md) says what the hook does
 and how the agents differ.
 
+Claude Code asks you before an agent uses one of the server's tools. To let your
+agents record and check lessons without asking each time, allow them in
+`~/.claude/settings.json`, as `mcp__buddies` after `setup claude` and as
+`mcp__plugin_buddies_buddies` with the plugin:
+
+```json
+{ "permissions": { "allow": ["mcp__buddies"] } }
+```
+
 Codex asks you to review a new hook once (type `/hooks`). Codex and Cursor read the
 token for their MCP connection from the `BUDDIES_TOKEN` environment variable; this
 line in your shell profile sets it to the one `login` saved:

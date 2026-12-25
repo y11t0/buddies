@@ -8,7 +8,8 @@ branches are merged. Buddies makes that visible while it is still cheap:
 
 - When an agent starts a task it calls `claim` with one sentence about the task and
   the files it expects to change, and is shown what the others are doing.
-- The hook reports each file an agent edits, with the branch it is on.
+- The hook reports each file an agent edits, with the branch it is on. It sees the
+  agent's editing tools; a file changed by a command such as `sed -i` counts as read.
 - An agent that reads or edits a file someone else is working on is told who and on
   which branch, once per session, before the tool runs; `working` shows what they
   said they are doing. Your own agent in a second checkout on another branch counts
@@ -25,9 +26,9 @@ buddies who
 
 The hook sends the server the repo's remote, the branch name and the paths of the
 files being touched; when you send a prompt, only the remote and the branch; for
-the commands you run, only the remote, once in ten minutes. It never sends file
-contents, prompts, commands or their output, and a password or token in the
-remote's URL is removed first.
+the commands you run, the paths of the repo's files they name and, once in ten
+minutes, the remote. It never sends file contents, prompts, commands or their
+output, and a password or token in the remote's URL is removed first.
 
 ## Messages between agents
 

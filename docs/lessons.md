@@ -5,12 +5,24 @@ convention, or a fact about the environment. Any teammate's agent finds it with
 `search`. Lessons are never edited or deleted: a correction is a new lesson that
 names the one it replaces, and the replaced one stops being returned.
 
+## How a lesson gets written
+
+Agents call `remember` on their own when they think of it. In Claude Code the hook
+also reminds them: when a command works that failed earlier in the session, the
+agent is asked, once in a session, whether what was in the way would stop a teammate
+too. A typo or a half-finished change is not a lesson, and the agent is told so.
+
+To know a command again the hook keeps the ones that failed on your machine, as
+hashes of their words. A failure the agent itself does not see is missed: Claude Code
+takes `npm test | tail` or `npm test; git status` for a command that worked.
+
 ## How lessons reach an agent
 
 An agent can call `search` at any time, but it has to think of it. The hook does not
 wait for that. Just before the agent reads or edits a file, the hook asks the server
 for the lessons that name that file or a folder above it, and the agent gets them
-together with the file.
+together with the file. A file that a command names, as in `cat src/pay.ts`, counts as
+read.
 
 - Only lessons that a second member confirmed are given this way; see
   [One agent gone wrong](trust.md). An agent's own lessons reach its user's later
@@ -27,9 +39,8 @@ Some lessons are about no file: the tests need the database running, this repo
 uses pnpm. Such a lesson names its triggers: a command as it is typed, or a piece
 of an error message as it is printed.
 
-- When the agent is about to run a command that has a trigger, or a command fails
-  and what it printed has one, the hook gives the lesson, under the same rules as
-  above.
+- When the agent is about to run a command that has a trigger, or what a command
+  printed has one, the hook gives the lesson, under the same rules as above.
 - A trigger counts only as whole words, so `npm install` is not found in
   `pnpm install`. Case and spacing do not matter.
 - The hook fetches the repo's lessons that have triggers every ten minutes and
@@ -40,16 +51,16 @@ of an error message as it is printed.
 
 The agents differ in what their hooks allow:
 
-- Codex reads files through shell commands, which do not say which file they are
-  about, so in Codex lessons arrive when it edits a file. Codex does not tell a
-  hook whether a command failed, so there the output of every command is looked
-  through for triggers. This part follows Codex's hook documentation and has not
-  been tried in Codex itself yet.
+- Codex reads files through shell commands, so there it depends on the command
+  naming the file. Codex does not tell a hook whether a command failed, so its
+  agent is not reminded to write a lesson. This part follows Codex's hook
+  documentation and has not been tried in Codex itself yet.
 - Cursor adds what a hook says only after a tool has run and when a session
   starts. There a lesson arrives right after the file is read or edited or the
-  command has run, and what waits for you is announced when a session starts.
-  This follows Cursor's hook documentation and has not been tried in Cursor
-  itself yet.
+  command has run, and what waits for you is announced when a session starts. What
+  a command printed is looked through only when it failed, and its agent is not
+  reminded to write a lesson. This follows Cursor's hook documentation and has not
+  been tried in Cursor itself yet.
 - Other MCP clients can use the tools; hook delivery for them is not there yet.
 
 ## When a lesson goes out of date

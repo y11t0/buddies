@@ -85,22 +85,23 @@ impl Agent {
     /// has its own shape and takes it only after one, and at the start of a
     /// session. Claude Code and Cursor run a hook of its own after a command
     /// that failed; Codex has one hook for after any command.
-    fn hooks(self, command: &str) -> [(&'static str, Value); 3] {
+    fn hooks(self, command: &str) -> Vec<(&'static str, Value)> {
         let hook = json!({"type": "command", "command": command, "timeout": 5});
         let around = |tools: &str| json!({"matcher": tools, "hooks": [hook]});
         let after = |tools: &str| json!({"command": command, "matcher": tools, "timeout": 5});
         match self {
-            Agent::Claude => [
+            Agent::Claude => vec![
                 ("PreToolUse", around("Read|Edit|Write|Bash")),
+                ("PostToolUse", around("Bash")),
                 ("PostToolUseFailure", around("Bash")),
                 ("UserPromptSubmit", json!({"hooks": [hook]})),
             ],
-            Agent::Codex => [
+            Agent::Codex => vec![
                 ("PreToolUse", around("apply_patch|Bash")),
                 ("PostToolUse", around("Bash")),
                 ("UserPromptSubmit", json!({"hooks": [hook]})),
             ],
-            Agent::Cursor => [
+            Agent::Cursor => vec![
                 ("postToolUse", after("Read|Write|Shell")),
                 ("postToolUseFailure", after("Shell")),
                 ("sessionStart", json!({"command": command, "timeout": 5})),
@@ -255,8 +256,7 @@ mod tests {
         let before_tools = json!([theirs, {"matcher": "Read|Edit|Write|Bash", "hooks": [ours]}]);
         let hooks = json!({
             "PreToolUse": before_tools,
-            // Codex's hook after a command is not one Claude Code is given, so it stays.
-            "PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "\"/old/buddies\" hook", "timeout": 5}]}],
+            "PostToolUse": [{"matcher": "Bash", "hooks": [ours]}],
             "UserPromptSubmit": [{"hooks": [ours]}],
             "PostToolUseFailure": [{"matcher": "Bash", "hooks": [ours]}],
         });

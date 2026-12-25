@@ -9,9 +9,11 @@
 //! may get in the agent's way: every failure ends quietly, with exit code 0.
 //! The prompt itself is never read.
 //!
-//! A command, and what it printed when it failed, are looked through for the
+//! A command, and what it printed, are looked through for the
 //! triggers of the repo's lessons, here on this machine: neither is sent to
-//! the server.
+//! the server. The repo's files that a command names are asked about like any
+//! others, since agents often read a file with `cat`. When a command works that failed earlier in the session, the
+//! agent is reminded, once, to record what it found out.
 //!
 //! Claude Code and Codex run it before a tool, and when the user sends a
 //! prompt. Cursor takes what a hook says only after a tool has run and when a
@@ -27,9 +29,10 @@
 //! there depends on the reader's branch, so it is looked up here, in the
 //! reader's own checkout, and said next to the lesson.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::{self, File, OpenOptions};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -57,6 +60,13 @@ const EDITING: [&str; 3] = ["Edit", "Write", "apply_patch"];
 const GIVEN: usize = 3;
 const ABOUT_FILES: &str = "about the files you are working on";
 const ABOUT_COMMAND: &str = "that teammates tied to this command or to what it printed";
+/// The server takes no more files than this at once.
+const FILES_NAMED: usize = 50;
+const REMINDER: &str = "Buddies: a command that failed earlier in this session has now worked. If what \
+     was in the way would stop a teammate's agent too, and the code does not show it, record it with \
+     the buddies `remember` tool before you finish: what was tried, why it failed, and what works. If \
+     it is recorded already, or it was a slip of your own, such as a typo or a change you had not \
+     finished, there is nothing to record. This is said once in a session.\n";
 /// A branch name is a teammate's text too, so only this much of it is shown.
 const BRANCH_SHOWN: usize = 60;
 const PATCH_MARKS: [&str; 4] = [
@@ -85,7 +95,9 @@ struct Event {
     /// What a failed command printed, from Claude Code.
     #[serde(default)]
     error: Value,
-    /// What a command printed, from Codex.
+    /// Whether the user stopped the command, from Claude Code.
+    is_interrupt: Option<bool>,
+    /// What a command printed, from Codex as text and from Claude Code by its parts.
     #[serde(default)]
     tool_response: Value,
     /// What became of a command, from Cursor: JSON in a string.
@@ -136,19 +148,35 @@ impl Event {
         Some((dialect, about?))
     }
 
-    /// The text a lesson's triggers are looked for in: the command, and what
-    /// it printed once it has failed. Codex does not say whether a command
-    /// failed, so there whatever it printed is looked through.
+    /// The text a lesson's triggers are looked for in: the command, and what it
+    /// printed. That it failed is not asked for: Codex does not say, and for
+    /// Claude Code `npm test; git status` has worked whatever the tests did.
     fn said(&self) -> String {
-        let command = self.tool_input["command"].as_str().unwrap_or_default();
+        let command = self.command();
         let printed = match self.hook_event_name.as_str() {
             "PostToolUseFailure" => self.error.as_str().map(String::from),
-            "PostToolUse" => self.tool_response.as_str().map(String::from),
+            "PostToolUse" => Some(printed(&self.tool_response)),
             "postToolUseFailure" => self.error_message.as_str().map(String::from),
             "postToolUse" => self.tool_output.as_str().map(printed_on_failure),
             _ => None,
         };
         format!("{command}\n{}", printed.unwrap_or_default())
+    }
+
+    fn command(&self) -> &str {
+        self.tool_input["command"].as_str().unwrap_or_default()
+    }
+
+    /// Whether a command worked, where the agent says so. Claude Code runs one
+    /// hook after a command that worked and another after one that failed.
+    /// Codex runs the first after either, and passes no more than plain text.
+    fn worked(&self) -> Option<bool> {
+        let in_background = self.tool_input["run_in_background"] == true;
+        match self.hook_event_name.as_str() {
+            "PostToolUse" if self.tool_response.is_object() && !in_background => Some(true),
+            "PostToolUseFailure" if self.is_interrupt != Some(true) => Some(false),
+            _ => None,
+        }
     }
 
     fn folder(&self) -> Option<&PathBuf> {
@@ -195,12 +223,26 @@ fn deliver() -> Result<(), Failure> {
     let repo = || Repo::around(cwd);
     let session = || Session::open(dialect, id);
     let found = match about {
-        About::Command => about_command(&event.said(), repo()?, session()?, &config)?,
+        About::Command => {
+            let (repo, mut session) = (repo()?, session()?);
+            let fixed = match event.worked() {
+                Some(true) => learned(event.command(), &mut session)?,
+                Some(false) => session.note_failed(event.command()).map(|()| None)?,
+                None => None,
+            };
+            let by_text = about_command(&event.said(), &repo, &mut session, &config)?;
+            let by_file = match named(event.command(), cwd) {
+                named if named.is_empty() => None,
+                named => about_files(&event, cwd, &named, &repo, &mut session, &config)?,
+            };
+            let said: Vec<String> = [by_text, by_file, fixed].into_iter().flatten().collect();
+            (!said.is_empty()).then(|| said.join("\n"))
+        }
         About::Files => match touched(&event, dialect, cwd) {
             touched if touched.is_empty() => None,
-            touched => about_files(&event, cwd, &touched, repo()?, session()?, &config)?,
+            touched => about_files(&event, cwd, &touched, &repo()?, &mut session()?, &config)?,
         },
-        About::Turn => about_files(&event, cwd, &[], repo()?, session()?, &config)?,
+        About::Turn => about_files(&event, cwd, &[], &repo()?, &mut session()?, &config)?,
     };
     if let Some(text) = found {
         println!("{}", dialect.say(&event.hook_event_name, &text));
@@ -214,8 +256,8 @@ fn about_files(
     event: &Event,
     cwd: &Path,
     touched: &[PathBuf],
-    repo: Repo,
-    mut session: Session,
+    repo: &Repo,
+    session: &mut Session,
     config: &Config,
 ) -> Result<Option<String>, Failure> {
     // An edit is always reported; a file that is only read is asked about now and then.
@@ -255,8 +297,8 @@ fn about_files(
 /// the session was not given yet.
 fn about_command(
     said: &str,
-    repo: Repo,
-    mut session: Session,
+    repo: &Repo,
+    session: &mut Session,
     config: &Config,
 ) -> Result<Option<String>, Failure> {
     let kept = match triggers::kept(&repo.remote) {
@@ -277,8 +319,27 @@ fn about_command(
     let given: Vec<Lesson> = new.take(GIVEN).collect();
     let seen = given.iter().map(|lesson| format!("seen {}\n", lesson.id));
     session.append(seen.collect())?;
+    session
+        .seen
+        .extend(given.iter().map(|lesson| lesson.id.clone()));
     let has = |cite: &Cite| repo.has(&cite.path, &cite.text);
     Ok(lessons(&given, &has, ABOUT_COMMAND))
+}
+
+/// The reminder to record what was found out, when a command works that failed before.
+fn learned(line: &str, session: &mut Session) -> io::Result<Option<String>> {
+    if session.reminded || session.is_backing_off() || !session.gets_past(line) {
+        return Ok(None);
+    }
+    session.append(format!("reminded {}\n", now()))?;
+    Ok(Some(REMINDER.to_string()))
+}
+
+/// What a command printed: Codex passes it as text, Claude Code as the text of each stream.
+fn printed(response: &Value) -> String {
+    let streams = [response, &response["stdout"], &response["stderr"]];
+    let texts: Vec<&str> = streams.into_iter().filter_map(Value::as_str).collect();
+    texts.join("\n")
 }
 
 /// What a command printed, if it failed. Cursor passes what became of a
@@ -318,6 +379,27 @@ fn touched(event: &Event, dialect: Dialect, cwd: &Path) -> Vec<PathBuf> {
     } else {
         Vec::new()
     }
+}
+
+/// The files a command names, as far as its words tell: `cat src/pay.ts src/*.css`.
+/// Whether it changes them it does not say, so they count as read.
+fn named(command: &str, cwd: &Path) -> Vec<PathBuf> {
+    let here = glob::Pattern::escape(&cwd.to_string_lossy());
+    let files = command.split_whitespace().flat_map(|word| {
+        let word = word.trim_matches(|c| "\"'`();".contains(c));
+        // A shell reads `**` as `*` unless told otherwise, and a hook has no time to walk a tree.
+        let word = word.replace("**", "*");
+        match word.contains('*') && !word.starts_with('/') {
+            true => glob::glob(&format!("{here}/{word}"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect(),
+            false => vec![cwd.join(word)],
+        }
+    });
+    let files = files.filter(|file| file.is_file());
+    files.take(FILES_NAMED).collect()
 }
 
 /// What the agent adds to the model's context, if there is anything to say.
@@ -417,16 +499,20 @@ fn lessons(lessons: &[Lesson], has: &dyn Fn(&Cite) -> bool, about: &str) -> Opti
 }
 
 fn waiting(lessons: usize) -> Option<String> {
-    let these = match lessons {
+    let (these, each) = match lessons {
         0 => return None,
-        1 => "1 lesson about these files is".to_string(),
-        _ => format!("{lessons} lessons about these files are"),
+        1 => ("1 lesson about these files is".to_string(), "it"),
+        _ => (
+            format!("{lessons} lessons about these files are"),
+            "each of them",
+        ),
     };
     Some(format!(
-        "Buddies: {these} waiting for a second opinion. Only the agent that wrote it has checked \
-         it so far, so it is not shown here. If your task depends on these files, read it with the \
-         buddies `pending` tool and check it against the code; confirming what holds passes it on \
-         to everyone.\n"
+        "Buddies: {these} waiting for a second opinion. Only the agent that wrote {each} has \
+         checked it so far, so it is not shown here and nobody else is given it. You are at these \
+         files, so please be the second before you finish: read it with the buddies `pending` tool \
+         and compare it with the code. If it holds, call `confirm`; if it is wrong, `remember` the \
+         correction with its id as `supersedes`; if the code does not settle it, leave it alone.\n"
     ))
 }
 
@@ -460,6 +546,10 @@ struct Session {
     seen: Vec<String>,
     /// The waiting lessons and messages the session was pointed to, without being given them.
     noted: Vec<String>,
+    /// The commands that failed, each as the hashes of its words.
+    tried: Vec<HashSet<u64>>,
+    /// Whether the agent was reminded to record what it finds out.
+    reminded: bool,
     failed: u64,
 }
 
@@ -496,12 +586,19 @@ impl Session {
             checked: HashMap::new(),
             seen: Vec::new(),
             noted: Vec::new(),
+            tried: Vec::new(),
+            reminded: false,
             failed: 0,
         };
         for line in lines.lines() {
             match line.split_once(' ') {
                 Some(("seen", id)) => session.seen.push(id.to_string()),
                 Some(("noted", id)) => session.noted.push(id.to_string()),
+                Some(("tried", words)) => {
+                    let words = words.split(' ').filter_map(|word| word.parse().ok());
+                    session.tried.push(words.collect());
+                }
+                Some(("reminded", _)) => session.reminded = true,
                 Some(("failed", at)) => session.failed = at.parse().unwrap_or(0),
                 Some(("checked", rest)) => {
                     if let Some((at, file)) = rest.split_once(' ') {
@@ -539,6 +636,27 @@ impl Session {
         self.append(checked.chain(seen).chain(noted).collect())
     }
 
+    /// Keep a command that failed, to know it again. In a line of several it is
+    /// the last that the agent heard about. A command may hold a secret, so
+    /// what is written down is the hashes of its words.
+    fn note_failed(&mut self, line: &str) -> io::Result<()> {
+        let failed = commands(line).pop().filter(|_| !self.reminded);
+        let Some(failed) = failed else {
+            return Ok(());
+        };
+        let words: Vec<String> = failed.iter().map(u64::to_string).collect();
+        self.append(format!("tried {}\n", words.join(" ")))
+    }
+
+    /// Whether one of the commands that worked is one that failed before, as it
+    /// was or with words added or left out: `uv run pytest -x` after `pytest`.
+    fn gets_past(&self, line: &str) -> bool {
+        commands(line).iter().any(|worked| {
+            let same = |tried: &HashSet<u64>| tried.is_subset(worked) || worked.is_subset(tried);
+            self.tried.iter().any(same)
+        })
+    }
+
     fn note_failure(&mut self) -> io::Result<()> {
         self.append(format!("failed {}\n", now()))
     }
@@ -546,6 +664,32 @@ impl Session {
     fn append(&mut self, lines: String) -> io::Result<()> {
         self.file.write_all(lines.as_bytes())
     }
+}
+
+/// The commands of a line, `cd web && npm test; git status`, each as the hashes
+/// of its words. A here-document is a script for the moment, not a command
+/// that is run again to see it work, so it is left out with the command it is for.
+fn commands(line: &str) -> Vec<HashSet<u64>> {
+    let hash = |word: &str| {
+        let mut hasher = DefaultHasher::new();
+        word.hash(&mut hasher);
+        hasher.finish()
+    };
+    let line = line.replace("&&", ";");
+    let mut lines = line.lines();
+    let mut found = Vec::new();
+    while let Some(line) = lines.next() {
+        if let Some((_, end)) = line.split_once("<<") {
+            let end = end.split_whitespace().next().unwrap_or_default();
+            let end = end.trim_matches(['-', '\'', '"']);
+            lines.find(|line| line.trim() == end);
+            continue;
+        }
+        let each = line.split([';', '|']);
+        found.extend(each.map(|command| command.split_whitespace().map(hash).collect()));
+    }
+    found.retain(|words: &HashSet<u64>| !words.is_empty());
+    found
 }
 
 /// The newest ids, as many as the server takes.
@@ -632,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_looked_through_before_it_runs_and_its_output_once_it_failed() {
+    fn a_command_and_what_it_printed_are_looked_through() {
         let before = command("PreToolUse", "Bash", json!({}));
         assert_eq!(before.kind(), Some((Dialect::Claude, About::Command)));
         assert_eq!(before.said(), "npm test\n");
@@ -648,6 +792,10 @@ mod tests {
         // Codex says what a command printed and not how it ended.
         let codex = command("PostToolUse", "Bash", json!({"tool_response": "3 passed"}));
         assert_eq!(codex.said(), "npm test\n3 passed");
+        // Claude Code says that a line worked when its last command did.
+        let printed = json!({"stdout": "1 failed", "stderr": "ENOENT", "interrupted": false});
+        let hidden = command("PostToolUse", "Bash", json!({"tool_response": printed}));
+        assert_eq!(hidden.said(), "npm test\n1 failed\nENOENT");
         // After a file tool there is nothing to do: its files were asked about before it ran.
         let edited = command(
             "PostToolUse",
@@ -655,6 +803,80 @@ mod tests {
             json!({"tool_response": {"filePath": "a"}}),
         );
         assert_eq!(edited.kind(), None);
+    }
+
+    #[test]
+    fn only_claude_code_says_whether_a_command_worked() {
+        let printed = json!({"stdout": "3 passed", "stderr": "", "interrupted": false});
+        let passed = json!({"tool_response": printed});
+        assert_eq!(
+            command("PostToolUse", "Bash", passed.clone()).worked(),
+            Some(true)
+        );
+        let failed = json!({"error": "Exit code 1", "is_interrupt": false});
+        let failed = command("PostToolUseFailure", "Bash", failed);
+        assert_eq!(failed.worked(), Some(false));
+
+        let stopped = json!({"error": "stopped", "is_interrupt": true});
+        let stopped = command("PostToolUseFailure", "Bash", stopped);
+        assert_eq!(stopped.worked(), None);
+        let codex = command("PostToolUse", "Bash", json!({"tool_response": "1 failed"}));
+        assert_eq!(codex.worked(), None);
+        // In the background it has only been started.
+        let mut started = command("PostToolUse", "Bash", passed);
+        started.tool_input["run_in_background"] = json!(true);
+        assert_eq!(started.worked(), None);
+    }
+
+    #[test]
+    fn the_agent_is_reminded_once_when_a_command_works_that_failed_before() {
+        let file = std::env::temp_dir().join(format!("buddies-tried-{}", std::process::id()));
+        fs::remove_file(&file).ok();
+        let session = || Session::read(&file).unwrap();
+
+        session()
+            .note_failed("ls -la; TOKEN=hunter2 pytest")
+            .unwrap();
+        session()
+            .note_failed("python3 - <<'EOF'\nprint(1)\nEOF")
+            .unwrap();
+        assert_eq!(session().tried.len(), 1);
+        assert!(!fs::read_to_string(&file).unwrap().contains("hunter2"));
+
+        let learned = |line: &str| learned(line, &mut session()).unwrap();
+        let script = "python3 - <<'EOF'\npytest\nEOF";
+        for other in ["npm test", "ls -la", "", script] {
+            assert_eq!(learned(other), None);
+        }
+        let said = learned(&format!(
+            "{script}\nTOKEN=hunter2 uv run pytest -x | tail -5"
+        ));
+        assert!(said.unwrap().contains("`remember`"));
+        assert_eq!(learned("TOKEN=hunter2 pytest"), None);
+        fs::remove_file(&file).ok();
+    }
+
+    #[test]
+    fn a_command_is_about_the_files_it_names() {
+        let root = std::env::temp_dir().join(format!("buddies [named] {}", std::process::id()));
+        fs::create_dir_all(root.join("src/deep")).unwrap();
+        for file in ["src/pay.ts", "src/tax.ts", "src/deep/old.ts", "notes.md"] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        let named = |command: &str| {
+            let files = named(command, &root).into_iter();
+            let files = files.map(|file| file.strip_prefix(&root).unwrap().display().to_string());
+            files.collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            named("head -20 'src/pay.ts'; cat notes.md"),
+            ["src/pay.ts", "notes.md"]
+        );
+        assert_eq!(named("cat src/*.ts"), ["src/pay.ts", "src/tax.ts"]);
+        assert_eq!(named("cat src/**/*.ts"), ["src/deep/old.ts"]);
+        assert!(named("npm test -- src missing.ts *.zip").is_empty());
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -858,7 +1080,11 @@ mod tests {
                 "Buddies: 2 lessons about these files are waiting for a second opinion."
             )
         );
-        assert!(one.contains("`pending`") && !one.contains("0195"));
+        assert!(one.contains("wrote it has") && two.contains("wrote each of them has"));
+        for tool in ["`pending`", "`confirm`", "`remember`"] {
+            assert!(one.contains(tool));
+        }
+        assert!(!one.contains("0195"));
     }
 
     #[test]
