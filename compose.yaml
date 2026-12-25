@@ -1,13 +1,17 @@
+# The server and its database, reachable from this machine alone. Two lines in a
+# .env file beside this one serve it to a team over HTTPS: see docs/deploy.md.
+name: buddies
+
 services:
   db:
-    # Postgres with the pgvector extension, which search by meaning needs.
+    # Postgres with the pgvector extension, which search by meaning needs. Only
+    # the other services here can reach it.
     image: pgvector/pgvector:pg18
+    restart: unless-stopped
     environment:
       POSTGRES_USER: buddies
       POSTGRES_PASSWORD: buddies
       POSTGRES_DB: buddies
-    ports:
-      - "5432:5432"
     volumes:
       - db:/var/lib/postgresql
     healthcheck:
@@ -17,9 +21,11 @@ services:
       retries: 15
 
   server:
-    build: ./server
+    image: ghcr.io/y11t0/buddies-server
+    restart: unless-stopped
     environment:
       BUDDIES_DATABASE_URL: postgresql://buddies:buddies@db:5432/buddies
+      # The image of 0.1.1 needs to be told; later ones do this by themselves.
       BUDDIES_HOST: 0.0.0.0
       # Sign-in with a company account: all four or none. See docs/sign-in.md.
       BUDDIES_URL: ${BUDDIES_URL:-}
@@ -31,10 +37,24 @@ services:
       BUDDIES_EMBEDDINGS_MODEL: ${BUDDIES_EMBEDDINGS_MODEL:-}
       BUDDIES_EMBEDDINGS_KEY: ${BUDDIES_EMBEDDINGS_KEY:-}
     ports:
-      - "8090:8090"
+      - "127.0.0.1:8090:8090"
     depends_on:
       db:
         condition: service_healthy
 
+  # Gets a certificate for the domain, renews it, and passes requests on to the
+  # server. Runs only where .env has COMPOSE_PROFILES=https.
+  caddy:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${BUDDIES_DOMAIN:-localhost} --to server:8090
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+
 volumes:
   db:
+  caddy:

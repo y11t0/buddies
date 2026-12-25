@@ -59,7 +59,7 @@ Start the server and its database, and create a member. The last command prints
 the member's token:
 
 ```sh
-git clone https://github.com/y11t0/buddies && cd buddies
+curl -fsSLO https://raw.githubusercontent.com/y11t0/buddies/main/compose.yaml
 docker compose up -d
 docker compose exec server buddies-server member add ada
 ```
@@ -73,6 +73,8 @@ buddies login            # --server URL when the server is on another machine
 buddies setup claude     # or codex, or cursor
 ```
 
+This server answers on its own machine alone.
+[Running it for a team](docs/deploy.md) puts it on a domain with HTTPS, and
 [Getting started](docs/getting-started.md) has the rest: what `setup` changes, the
 Claude Code plugin, and other MCP clients.
 
@@ -80,6 +82,8 @@ Claude Code plugin, and other MCP clients.
 
 - [Getting started](docs/getting-started.md): the server, the client, and connecting
   each agent.
+- [Running it for a team](docs/deploy.md): a server with a domain and HTTPS, updating
+  it, and backing it up.
 - [Lessons](docs/lessons.md): how they reach an agent, and when they go out of date.
 - [One agent gone wrong](docs/trust.md): what confirmation protects against, and how
   to undo damage.

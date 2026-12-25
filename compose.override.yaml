@@ -1,0 +1,6 @@
+# For working on Buddies: Compose reads this too in a clone of the repo. The tests
+# and a server started with uv look for the database at localhost:5432.
+services:
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"

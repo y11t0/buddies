@@ -65,5 +65,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build --tag buddies-server server
-      - run: docker run --rm buddies-server buddies-server --help
+      # Under the name compose.yaml has, so that it runs this image and not the published one.
+      - run: docker build --tag ghcr.io/y11t0/buddies-server server
+      - run: docker compose --file compose.yaml --profile https up --detach
+      - run: curl --fail --insecure --silent --show-error --retry 20 --retry-delay 1 --retry-all-errors https://localhost/health
+      - run: docker compose --file compose.yaml exec -T server buddies-server member add ada

@@ -5,11 +5,13 @@ connects the agents on their machine to it.
 
 ## Start the server
 
-From a clone of the repo:
-
 ```sh
+curl -fsSLO https://raw.githubusercontent.com/y11t0/buddies/main/compose.yaml
 docker compose up -d
 ```
+
+This one answers on its own machine alone, which is enough to try it.
+[Running it for a team](deploy.md) puts it where everybody can reach it.
 
 Create a member and note the token it prints; it is not shown again:
 
@@ -21,10 +23,6 @@ With `--read-only` the token can search and read, and write nothing.
 
 This guide writes the server's own commands as `buddies-server ...`. With Docker
 Compose, run each of them behind `docker compose exec server`, as here.
-
-Compose brings a database along. To use one you already have, set
-`BUDDIES_DATABASE_URL` to its address where you run the server. Postgres 15 and
-newer work.
 
 ## Install the client
 

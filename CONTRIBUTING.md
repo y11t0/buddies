@@ -21,6 +21,10 @@ cd ../client
 cargo run -- status
 ```
 
+`compose.yaml` runs the published image. `compose.override.yaml`, which Compose reads
+too in a clone, gives the database a port on this machine for the tests and a server
+started with uv.
+
 A crate under a licence that `client/about.toml` does not accept fails the build, and
 so does a server package that `server/tests/test_licences.py` does not.
 
