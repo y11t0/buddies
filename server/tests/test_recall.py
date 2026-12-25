@@ -28,13 +28,14 @@ def lesson(summary: str, *paths: str, **fields) -> NewRecord:
         ("src/**", HANDLER),
         ("*.ts", HANDLER),
         ("stripeHandler.ts", HANDLER),
+        ("src//api/./webhooks", HANDLER),
     ],
 )
 def test_a_path_entry_covers_a_file(entry: str, file: str) -> None:
     assert covers(entry, file)
 
 
-@pytest.mark.parametrize("entry", ["src/api/webhooks/stripe", "src/*.ts", "*.py", "docs/**", "", "api"])
+@pytest.mark.parametrize("entry", ["src/api/webhooks/stripe", "src/*.ts", "*.py", "docs/**", "", ".", "./", "api"])
 def test_a_path_entry_leaves_other_files_alone(entry: str) -> None:
     assert not covers(entry, HANDLER)
 

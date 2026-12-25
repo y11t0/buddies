@@ -7,8 +7,8 @@ def covers(entry: str, file: str) -> bool:
     An entry is a file, a directory, or a glob. One without a slash matches by
     name at any depth, the way a .gitignore line does.
     """
-    entry = entry.strip().removeprefix("./").rstrip("/")
-    if not entry:
+    entry = str(PurePosixPath(entry.strip()))
+    if entry == ".":
         return False
     if file == entry or file.startswith(entry + "/"):
         return True
