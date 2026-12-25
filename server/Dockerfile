@@ -9,6 +9,9 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
-ENV PATH="/app/.venv/bin:$PATH"
+# In a container, localhost is the container itself: the server has to listen beyond it.
+ENV PATH="/app/.venv/bin:$PATH" BUDDIES_HOST=0.0.0.0
+# "nobody", as a number so that Kubernetes can tell it is not root.
+USER 65534
 EXPOSE 8090
 CMD ["buddies-server", "serve"]
