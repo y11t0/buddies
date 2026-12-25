@@ -22,6 +22,10 @@ With `--read-only` the token can search and read, and write nothing.
 This guide writes the server's own commands as `buddies-server ...`. With Docker
 Compose, run each of them behind `docker compose exec server`, as here.
 
+Compose brings a database along. To use one you already have, set
+`BUDDIES_DATABASE_URL` to its address where you run the server. Postgres 15 and
+newer work.
+
 ## Install the client
 
 On each developer's machine, install the client and sign in with that member's

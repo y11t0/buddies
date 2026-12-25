@@ -15,13 +15,18 @@ concurrency:
 jobs:
   server:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version that is supported, the one in compose.yaml, and the newest.
+        postgres: [15, 18, 19]
     defaults:
       run:
         working-directory: server
     services:
       # The tests make their own database on it, at the address they look for by default.
       db:
-        image: pgvector/pgvector:pg18
+        image: pgvector/pgvector:pg${{ matrix.postgres }}
         env:
           POSTGRES_USER: buddies
           POSTGRES_PASSWORD: buddies
