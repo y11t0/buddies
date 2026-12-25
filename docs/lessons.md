@@ -75,3 +75,16 @@ worse than none, because it is read as current.
 
 The cited lines are part of the lesson, so they are stored on your server with
 the rest of it. The hook still sends no file contents.
+
+## Whether lessons get anywhere
+
+Whoever runs the server can see how many lessons were written lately, what became of
+them, and how often lessons were given:
+
+```sh
+buddies-server lesson stats            # --days 14 unless you say otherwise
+buddies-server lesson list             # each lesson, and how often it was given
+```
+
+A lesson counts as given once a day for each member whose agents had it, other than
+its author. The server knows that a lesson was given, not whether it helped.

@@ -115,7 +115,8 @@ select r.id, r.created_at, m.name as author, coalesce(p.remote, t.name, %(everyo
              where c.record_id = r.id order by c.at) as confirmed_by,
        greatest(r.created_at,
                 (select max(c.at) from confirmations c join members by on by.id = c.member_id
-                 where c.record_id = r.id and by.blocked_at is null)) <= now() - %(lasts)s as expired
+                 where c.record_id = r.id and by.blocked_at is null)) <= now() - %(lasts)s as expired,
+       (select count(*) from deliveries d where d.record_id = r.id) as given
 from records r
 join members m on m.id = r.author_id
 left join repos p on p.id = r.repo_id
@@ -123,6 +124,30 @@ left join teams t on t.id = r.team_id
 where %(author)s::text is null or m.name = %(author)s
 order by r.id desc
 limit %(limit)s
+"""
+
+
+# What became of the lessons written lately. Each is counted under one state, so they add up.
+_COUNTS = """
+select count(*) as written,
+       count(distinct r.author_id) as authors,
+       count(*) filter (where l.id is null) as withdrawn,
+       count(*) filter (where l.id is not null and replaced) as corrected,
+       count(*) filter (where cardinality(l.confirmed_by) > 0 and not replaced) as confirmed,
+       count(*) filter (where cardinality(l.confirmed_by) = 0 and not replaced) as unconfirmed
+from records r
+left join live_records l on l.id = r.id
+cross join lateral (
+    select exists (select from live_records newer
+                   where newer.supersedes_id = r.id and cardinality(newer.confirmed_by) > 0) as replaced
+) c
+where r.created_at > now() - %(lately)s
+"""
+
+_GIVEN = """
+select count(*) as given, count(distinct record_id) as lessons, count(distinct member_id) as readers
+from deliveries
+where day > current_date - %(lately)s
 """
 
 
@@ -228,6 +253,16 @@ async def confirm(conn: AsyncConnection, member: Member, record_id: UUID) -> Rec
     return record
 
 
+async def note_given(conn: AsyncConnection, reader: Member, ids: list[UUID]) -> None:
+    """Count these lessons as given to the reader's agents today; ids of anything else are passed over."""
+    await conn.execute(
+        "insert into deliveries (record_id, member_id)"
+        " select id, %(reader_id)s from records where id = any(%(ids)s) and author_id <> %(reader_id)s"
+        " on conflict do nothing",
+        {"reader_id": reader.id, "ids": ids},
+    )
+
+
 async def withdraw(conn: AsyncConnection, record_id: UUID) -> None:
     """Take a lesson out of circulation. If it replaced another, that one counts again."""
     try:
@@ -246,6 +281,14 @@ async def every(conn: AsyncConnection, author: str | None, limit: int | None) ->
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(_EVERY, {"author": author, "limit": limit, "everyone": EVERYONE, "lasts": LASTS})
         return await cur.fetchall()
+
+
+async def counts(conn: AsyncConnection, days: int) -> dict:
+    """How many lessons were written in the last days and what became of them, and how often lessons were given."""
+    async with conn.cursor(row_factory=dict_row) as cur:
+        written = await (await cur.execute(_COUNTS, {"lately": timedelta(days=days)})).fetchone()
+        given = await (await cur.execute(_GIVEN, {"lately": days})).fetchone()
+    return written | given
 
 
 def _reader(reader: Member) -> dict:

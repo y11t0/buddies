@@ -49,7 +49,8 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
 
         Lessons that only their author stands behind are counted, not given, and
         of a message only who sent it and when. An edit is also noted, so that
-        the others can be told in turn.
+        the others can be told in turn. The lessons given are counted, those
+        the hook gave for a trigger too, which `seen` names by the next call.
         """
         member = require(READ)
         with _refusals():
@@ -61,7 +62,8 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
                 found = await records.about(conn, member, remote, ask.files)
                 others = await work.near(conn, member, remote, ask.branch, ask.files, ask.seen, limit=5)
                 sent = await messages.waiting(conn, member, remote)
-        lessons = [lesson for lesson in found.given if lesson.id not in ask.seen][:3]
+                lessons = [lesson for lesson in found.given if lesson.id not in ask.seen][:3]
+                await records.note_given(conn, member, [*ask.seen, *(lesson.id for lesson in lessons)])
         waiting = [str(lesson.id) for lesson in found.waiting if lesson.id not in ask.noted]
         unsaid = [message.model_dump(mode="json", exclude={"text"}) for message in sent if message.id not in ask.noted]
         return JSONResponse({"lessons": _plain(lessons), "waiting": waiting, "work": _plain(others), "messages": unsaid})

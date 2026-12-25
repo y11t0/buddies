@@ -1,10 +1,11 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from typing import Annotated
 from uuid import UUID
 
 import httpx2
-from cyclopts import App
+from cyclopts import App, Parameter, validators
 from psycopg import AsyncConnection, OperationalError
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.errors import FeatureNotSupported, InsufficientPrivilege, UniqueViolation
@@ -161,7 +162,8 @@ def lesson_list(*, by: str | None = None, limit: int = 30) -> None:
     """Show the newest lessons and what became of each.
 
     An expired lesson is one nobody stood behind for 90 days. It is no longer
-    found or given; a member who confirms it by id brings it back.
+    found or given; a member who confirms it by id brings it back. How often a
+    lesson was given to other members' agents is counted once a day for each.
 
     Parameters
     ----------
@@ -184,8 +186,30 @@ def lesson_list(*, by: str | None = None, limit: int = 30) -> None:
             state = "[yellow]unconfirmed"
         console.print(f"\n  [bold]{row['id']}[/]  {state}")
         console.print(f"    {escape(row['summary'])}", soft_wrap=True)
-        console.print(f"    [dim]by {row['author']} on {row['created_at']:%Y-%m-%d %H:%M} · {escape(row['place'])}")
+        written = f"by {row['author']} on {row['created_at']:%Y-%m-%d %H:%M} · {escape(row['place'])}"
+        console.print(f"    [dim]{written} · given {_many(row['given'], 'time')}")
     console.print("" if found else "\n  [dim]no lessons\n")
+
+
+@lesson.command
+def stats(*, days: Annotated[int, Parameter(validator=validators.Number(gte=1))] = 14) -> None:
+    """Show whether lessons get written, confirmed and given.
+
+    A lesson counts as given once a day for each member whose agents had it,
+    other than its author. Whether it was of use to them is not known.
+
+    Parameters
+    ----------
+    days
+        How far back to look.
+    """
+    found = _run(lambda conn: records.counts(conn, days))
+    table = _table(f"the last {days} days", "", "")
+    table.add_row("written", str(found["written"]), f"[dim]by {_many(found['authors'], 'member')}")
+    for state in ("confirmed", "unconfirmed", "corrected", "withdrawn"):
+        table.add_row(f"  {state}", str(found[state]))
+    table.add_row("given", str(found["given"]), f"[dim]{_many(found['lessons'], 'lesson')}, to {_many(found['readers'], 'member')}")
+    console.print(Padding(table, (1, 2), expand=False))
 
 
 @lesson.command
@@ -368,6 +392,10 @@ def _table(*columns: str) -> Table:
     for column in columns:
         table.add_column(column)
     return table
+
+
+def _many(count: int, thing: str) -> str:
+    return f"{count} {thing}" if count == 1 else f"{count} {thing}s"
 
 
 def _show(token: str) -> None:
