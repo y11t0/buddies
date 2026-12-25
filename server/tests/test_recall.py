@@ -52,6 +52,20 @@ async def test_lessons_about_a_file_are_given_newest_first(conn: AsyncConnection
 
 
 @pytest.mark.anyio
+async def test_a_lesson_is_found_by_any_way_of_writing_its_path(conn: AsyncConnection, ada: Member) -> None:
+    above = ["src", "src/", "./src/api", "./src/api/webhooks/", "src//api", "src/./api/", "src/api/."]
+    globs = ["src/**", "src/**/*.ts", "*.ts", "stripe?andler.ts", "[s]rc/api/**", "**/webhooks/*"]
+    named = [HANDLER, f"./{HANDLER}", "stripeHandler.ts", "./stripeHandler.ts"]
+    others = [".", "./", "api", "src/*.ts", "docs/", "webhooks/stripeHandler.ts", "Src/api"]
+    for entry in [*above, *globs, *named, *others]:
+        await records.remember(conn, ada, SHOP, lesson(entry, "README.md", entry))
+    await records.remember(conn, ada, "github.com/acme/other", lesson("Another repo's", HANDLER))
+
+    found = (await records.about(conn, ada, SHOP, ["docs.md", HANDLER])).given
+    assert [each.summary for each in found] == [*above, *globs, *named][::-1]
+
+
+@pytest.mark.anyio
 async def test_a_replaced_lesson_is_not_given(conn: AsyncConnection, ada: Member) -> None:
     old = await records.remember(conn, ada, SHOP, lesson("Verify the signature on the parsed body", HANDLER))
     new = await records.remember(

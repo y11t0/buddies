@@ -8,7 +8,7 @@ from psycopg.rows import class_row, dict_row
 from psycopg.types.json import Jsonb
 
 from buddies.core.models import EVERYONE, CannotSupersede, Member, NewRecord, NotYourTeam, OwnLesson, Record, Unknown
-from buddies.core.paths import covers
+from buddies.core.paths import covers, plain_entries
 from buddies.core.search import searchable
 from buddies.store import limits, teams
 from buddies.store.vectors import Vector
@@ -91,7 +91,19 @@ order by r.search @@ q.every_word desc,
 limit %(limit)s
 """
 
+# The repo's lessons that may be about some files, so that only those are compared
+# with the files one by one: a lesson whose paths have one of the plain entries
+# that cover them, or an entry that has to be worked out, which is a glob or a
+# path with a "//" or a "." step in it.
+_NEAR = r"""
+select id, paths from records
+where scope_id = (select id from repos where remote = %(remote)s)
+  and (paths && %(entries)s::text[] or array_to_string(paths, ' ') ~ '[*?[]|//|\./|/\.')
+"""
+
 _IN_REPO = f"{_LESSONS} where p.remote = %(remote)s and {_FRESH} and {_CURRENT} order by r.id desc"
+
+_AMONG = f"{_LESSONS} where r.id = any(%(ids)s) and {_FRESH} and {_CURRENT} order by r.id desc"
 
 # What a reader's agent may be given when a command of its has a lesson's trigger:
 # as with files, only lessons another member confirmed, and the reader's own.
@@ -205,17 +217,23 @@ async def about(conn: AsyncConnection, reader: Member, remote: str, files: list[
     """The repo's current lessons whose `paths` cover one of these files, newest first; all of them without `files`."""
     await teams.check(conn, reader, remote)
     async with conn.cursor(row_factory=class_row(Record)) as cur:
-        await cur.execute(_IN_REPO, _reader(reader) | {"remote": remote})
-        found = [
-            record
-            async for record in cur
-            if files is None or any(covers(entry, file) for entry in record.paths for file in files)
-        ]
+        if files is None:
+            await cur.execute(_IN_REPO, _reader(reader) | {"remote": remote})
+        else:
+            await cur.execute(_AMONG, _reader(reader) | {"ids": await _covering(conn, remote, files)})
+        found = await cur.fetchall()
     mine = [bool(record.confirmed_by) or record.author == reader.name for record in found]
     return About(
         given=[record for record, ok in zip(found, mine) if ok],
         waiting=[record for record, ok in zip(found, mine) if not ok],
     )
+
+
+async def _covering(conn: AsyncConnection, remote: str, files: list[str]) -> list[UUID]:
+    """The repo's lessons whose `paths` cover one of these files, whether or not they still count."""
+    entries = list(set().union(*map(plain_entries, files)))
+    near = await conn.execute(_NEAR, {"remote": remote, "entries": entries})
+    return [id async for id, paths in near if any(covers(entry, file) for entry in paths for file in files)]
 
 
 async def triggered(conn: AsyncConnection, reader: Member, remote: str) -> list[Record]:

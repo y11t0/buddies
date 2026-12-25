@@ -1,3 +1,4 @@
+import re
 from pathlib import PurePosixPath
 
 
@@ -13,4 +14,15 @@ def covers(entry: str, file: str) -> bool:
     if file == entry or file.startswith(entry + "/"):
         return True
     path = PurePosixPath(file)
-    return path.full_match(entry) or ("/" not in entry and path.match(entry))
+    if "/" not in entry:
+        return path.match(entry)
+    # Reading a glob is slow, and most can be told apart by what comes before their first wildcard.
+    start = re.match(r"[^*?[]*", entry)[0]
+    return str(path).startswith(start) and path.full_match(entry)
+
+
+def plain_entries(file: str) -> set[str]:
+    """The entries that cover a file by naming it, in full or by its last part, or a directory above it."""
+    path = PurePosixPath(file)
+    named = {str(path), path.name, *map(str, path.parents)}
+    return named | {f"{name}/" for name in named}
