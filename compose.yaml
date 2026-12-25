@@ -21,12 +21,12 @@ services:
     environment:
       BUDDIES_DATABASE_URL: postgresql://buddies:buddies@db:5432/buddies
       BUDDIES_HOST: 0.0.0.0
-      # Sign-in with a company account: all four or none. See the README.
+      # Sign-in with a company account: all four or none. See docs/sign-in.md.
       BUDDIES_URL: ${BUDDIES_URL:-}
       BUDDIES_OIDC_ISSUER: ${BUDDIES_OIDC_ISSUER:-}
       BUDDIES_OIDC_CLIENT_ID: ${BUDDIES_OIDC_CLIENT_ID:-}
       BUDDIES_OIDC_CLIENT_SECRET: ${BUDDIES_OIDC_CLIENT_SECRET:-}
-      # Search by meaning: the first two together, the key where the API asks for one. See the README.
+      # Search by meaning: the first two together, the key where the API asks for one. See docs/search.md.
       BUDDIES_EMBEDDINGS_URL: ${BUDDIES_EMBEDDINGS_URL:-}
       BUDDIES_EMBEDDINGS_MODEL: ${BUDDIES_EMBEDDINGS_MODEL:-}
       BUDDIES_EMBEDDINGS_KEY: ${BUDDIES_EMBEDDINGS_KEY:-}
