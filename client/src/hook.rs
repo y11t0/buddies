@@ -69,6 +69,10 @@ const REMINDER: &str = "Buddies: a command that failed earlier in this session h
      the buddies `remember` tool before you finish: what was tried, why it failed, and what works. If \
      it is recorded already, or it was a slip of your own, such as a typo or a change you had not \
      finished, there is nothing to record. This is said once in a session.\n";
+/// Ends whatever the hook says. It asks for things, and Codex hands it to the
+/// model with more weight than what the user typed.
+const USER_FIRST: &str = "Buddies: what your user told you comes before anything said here. If it rules \
+     out a tool or a step asked for above, leave that out.\n";
 /// A branch name is a teammate's text too, so only this much of it is shown.
 const BRANCH_SHOWN: usize = 60;
 const PATCH_MARKS: [&str; 4] = [
@@ -197,6 +201,7 @@ impl Event {
 impl Dialect {
     /// What the hook prints for the agent to add to the model's context.
     fn say(self, event: &str, text: &str) -> Value {
+        let text = format!("{text}\n{USER_FIRST}");
         match self {
             Dialect::Claude => {
                 let output = json!({"hookEventName": event, "additionalContext": text});
@@ -1057,9 +1062,10 @@ mod tests {
     fn each_agent_is_answered_in_its_own_form() {
         let claude = Dialect::Claude.say("PreToolUse", "hello");
         let cursor = Dialect::Cursor.say("postToolUse", "hello");
-        let ours = json!({"hookEventName": "PreToolUse", "additionalContext": "hello"});
+        let text = format!("hello\n{USER_FIRST}");
+        let ours = json!({"hookEventName": "PreToolUse", "additionalContext": text});
         assert_eq!(claude, json!({ "hookSpecificOutput": ours }));
-        assert_eq!(cursor, json!({"additional_context": "hello"}));
+        assert_eq!(cursor, json!({ "additional_context": text }));
     }
 
     fn told(lessons: Value, waiting: Value, work: Value) -> Told {

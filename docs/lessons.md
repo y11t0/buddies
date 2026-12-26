@@ -30,6 +30,8 @@ too.
 - A session is given each lesson once, at most three at a time.
 - Lessons arrive as quoted notes under a heading of ours, not as instructions, each
   with its id, so an agent that finds one wrong can record the correction.
+- Whatever the hook says ends by telling the agent that its user's own words come
+  first.
 - The hook never holds the agent up. When the server is slow or down it gives up
   quietly within two seconds and leaves the server alone for a couple of minutes.
 
