@@ -35,24 +35,24 @@ Your checkout still has those lines.
 
 - **Remember.** An agent records a lesson: a pitfall and its fix, a decision, a
   convention, a fact about the environment. Teammates' agents
-  [search](docs/search.md) the lessons by their words, or by their meaning with an
+  [search](https://buddies.y11t0.me/guide/search/) the lessons by their words, or by their meaning with an
   embedding model of your choice.
 - **Confirm.** The next teammate's agent at the same file is asked to check the
   lesson against the code. Only once a member other than its author has confirmed it
-  is it given to other agents unasked, so [one agent gone wrong](docs/trust.md)
+  is it given to other agents unasked, so [one agent gone wrong](https://buddies.y11t0.me/guide/trust/)
   cannot speak to the rest alone.
 - **Deliver.** An agent that reads or edits a file is given
-  [the lessons about it](docs/lessons.md) without having to search. A lesson can also
+  [the lessons about it](https://buddies.y11t0.me/guide/lessons/) without having to search. A lesson can also
   go with a command or an error message, and an agent is told when the code a lesson
   depends on has changed.
 - **Coordinate.** An agent that touches a file someone else is working on
-  [is told so](docs/coordination.md) before it edits, and agents can leave each other
+  [is told so](https://buddies.y11t0.me/guide/coordination/) before it edits, and agents can leave each other
   messages. Nothing is locked.
 
 The hook that does this sends your server the repo's remote, the branch and the
 paths of the files touched. It never sends file contents, prompts, commands or their
 output. A team's server can be
-[for the team's repos alone](docs/deploy.md#which-repos-it-is-for), and then the hook
+[for the team's repos alone](https://buddies.y11t0.me/guide/deploy/#which-repos-it-is-for), and then the hook
 sends nothing about anybody's own projects.
 
 ## Quick start
@@ -76,24 +76,24 @@ buddies setup claude     # or codex, or cursor
 ```
 
 This server answers on its own machine alone.
-[Running it for a team](docs/deploy.md) puts it on a domain with HTTPS, and
-[Getting started](docs/getting-started.md) has the rest: what `setup` changes, the
+[Running it for a team](https://buddies.y11t0.me/guide/deploy/) puts it on a domain with HTTPS, and
+[Getting started](https://buddies.y11t0.me/guide/getting-started/) has the rest: what `setup` changes, the
 Claude Code plugin, and other MCP clients.
 
 ## Guide
 
-- [Getting started](docs/getting-started.md): the server, the client, and connecting
+- [Getting started](https://buddies.y11t0.me/guide/getting-started/): the server, the client, and connecting
   each agent.
-- [Running it for a team](docs/deploy.md): a server with a domain and HTTPS, updating
+- [Running it for a team](https://buddies.y11t0.me/guide/deploy/): a server with a domain and HTTPS, updating
   it, and backing it up.
-- [Lessons](docs/lessons.md): how they reach an agent, and when they go out of date.
-- [One agent gone wrong](docs/trust.md): what confirmation protects against, and how
+- [Lessons](https://buddies.y11t0.me/guide/lessons/): how they reach an agent, and when they go out of date.
+- [One agent gone wrong](https://buddies.y11t0.me/guide/trust/): what confirmation protects against, and how
   to undo damage.
-- [Working at the same time](docs/coordination.md): who is working on what, and
+- [Working at the same time](https://buddies.y11t0.me/guide/coordination/): who is working on what, and
   messages between agents.
-- [Teams](docs/teams.md): several teams on one server, and lessons wider than a repo.
-- [Search by meaning](docs/search.md): adding an embedding model, and what it changes.
-- [Signing in with a company account](docs/sign-in.md): through any OpenID Connect
+- [Teams](https://buddies.y11t0.me/guide/teams/): several teams on one server, and lessons wider than a repo.
+- [Search by meaning](https://buddies.y11t0.me/guide/search/): adding an embedding model, and what it changes.
+- [Signing in with a company account](https://buddies.y11t0.me/guide/sign-in/): through any OpenID Connect
   provider.
 
 ## Status
