@@ -31,7 +31,7 @@ token. `login` asks for the token; add `--server URL` when the server is not on
 this machine.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/y11t0/buddies/main/install.sh | sh
+curl -fsSL https://buddies.y11t0.me/install.sh | sh
 buddies login
 ```
 

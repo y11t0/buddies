@@ -70,7 +70,7 @@ On each developer's machine, install the client, sign in with that member's toke
 and connect the agents you use:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/y11t0/buddies/main/install.sh | sh
+curl -fsSL https://buddies.y11t0.me/install.sh | sh
 buddies login            # --server URL when the server is on another machine
 buddies setup claude     # or codex, or cursor
 ```

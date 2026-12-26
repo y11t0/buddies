@@ -2,7 +2,7 @@
 # Installs the buddies client: the build for this machine from the project's
 # releases, checked against the checksums published with it.
 #
-#   curl -fsSL https://raw.githubusercontent.com/y11t0/buddies/main/install.sh | sh
+#   curl -fsSL https://buddies.y11t0.me/install.sh | sh
 #
 # BUDDIES_VERSION names a release (v0.1.0) to install in place of the latest,
 # and BUDDIES_INSTALL_DIR a folder to put it in, in place of ~/.local/bin.
