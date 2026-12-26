@@ -9,7 +9,7 @@ from buddies.auth import current_member
 from buddies.core.identity import normalize_remote
 from buddies.core.models import READ, WRITE, NoAccess, Path, TooMany, Work
 from buddies.core.text import Line
-from buddies.mcp.common import Repo, no_access, too_many
+from buddies.mcp.common import READ_ONLY, Repo, no_access, too_many
 from buddies.store import work
 
 
@@ -43,7 +43,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         except TooMany as error:
             raise too_many(error) from None
 
-    @mcp.tool(auth=require_scopes(READ))
+    @mcp.tool(auth=require_scopes(READ), annotations=READ_ONLY)
     async def working(repo: Repo) -> list[Work]:
         """See what agents are working on in this repo right now.
 

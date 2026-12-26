@@ -22,7 +22,7 @@ from buddies.core.models import (
     TooMany,
     Unknown,
 )
-from buddies.mcp.common import Repo, no_access, too_many
+from buddies.mcp.common import READ_ONLY, Repo, no_access, too_many
 from buddies.meaning import Meaning
 from buddies.store import records
 
@@ -34,7 +34,7 @@ BY_MEANING = (
 
 
 def register(mcp: FastMCP, pool: AsyncConnectionPool, meaning: Meaning) -> None:
-    @mcp.tool(auth=require_scopes(READ))
+    @mcp.tool(auth=require_scopes(READ), annotations=READ_ONLY)
     async def search(
         repo: Repo,
         query: Annotated[str, Field(description=BY_MEANING if meaning.model else BY_WORDS)],
@@ -116,7 +116,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool, meaning: Meaning) -> None:
         meaning.wrote()
         return record
 
-    @mcp.tool(auth=require_scopes(READ))
+    @mcp.tool(auth=require_scopes(READ), annotations=READ_ONLY)
     async def pending(
         repo: Repo,
         files: Annotated[

@@ -6,6 +6,8 @@ import pytest
 from psycopg import AsyncConnection
 from starlette.testclient import TestClient
 
+from conftest import ask_on
+
 from buddies.core.models import READ, Kind, Member, NewRecord, OwnLesson, Unknown
 from buddies.store import members, records, work
 
@@ -151,3 +153,10 @@ def test_the_hook_is_given_confirmed_lessons_and_only_a_count_of_the_rest(http: 
     told = http.post("/touch", json=touch, headers=signed("linus")).json()
     assert ([each["summary"] for each in told["lessons"]], told["waiting"]) == (["Amounts are integer cents"], [])
     assert http.get("/pending", params={"repo": SHOP}, headers=ada).json() == {"lessons": []}
+
+
+def test_only_the_tools_that_change_nothing_say_so(http: TestClient, signed: Signed) -> None:
+    tools = ask_on(http, signed("ada"), "tools/list")["tools"]
+
+    read_only = {tool["name"] for tool in tools if tool.get("annotations", {}).get("readOnlyHint")}
+    assert read_only == {"search", "pending", "working"}

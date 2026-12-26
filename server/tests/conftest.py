@@ -83,12 +83,17 @@ def http(database_url: str) -> Iterator[TestClient]:
         yield client
 
 
-def call_on(http: TestClient, who: dict[str, str], tool: str, **arguments: object) -> dict:
-    """Call a tool the way an agent does, as the member whose header is given, and return its result."""
-    ask = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
+def ask_on(http: TestClient, who: dict[str, str], method: str, **params: object) -> dict:
+    """Make an MCP request the way an agent does, as the member whose header is given, and return its result."""
+    ask = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
     answer = http.post("/mcp", json=ask, headers=who | {"Accept": "application/json, text/event-stream"})
     data = next(line for line in answer.text.splitlines() if line.startswith("data: "))
     return json.loads(data.removeprefix("data: "))["result"]
+
+
+def call_on(http: TestClient, who: dict[str, str], tool: str, **arguments: object) -> dict:
+    """Call a tool as that member's agent, and return its result."""
+    return ask_on(http, who, "tools/call", name=tool, arguments=arguments)
 
 
 @pytest.fixture

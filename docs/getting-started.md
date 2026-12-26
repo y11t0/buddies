@@ -66,9 +66,20 @@ agents record and check lessons without asking each time, allow them in
 { "permissions": { "allow": ["mcp__buddies"] } }
 ```
 
-Codex asks you to review a new hook once (type `/hooks`). Codex and Cursor read the
-token for their MCP connection from the `BUDDIES_TOKEN` environment variable; this
-line in your shell profile sets it to the one `login` saved:
+Codex asks you to review a new hook once (type `/hooks`). It runs the tools that only
+read (`search`, `pending` and `working`) without asking; the others it puts to you or
+to its automatic reviewer, which may turn down a call you did not ask for. To allow
+them all, add the last line here to `~/.codex/config.toml`, and again if you run
+`setup codex` again:
+
+```toml
+[mcp_servers.buddies]
+default_tools_approval_mode = "approve"
+```
+
+Codex and Cursor read the token for their MCP connection from the `BUDDIES_TOKEN`
+environment variable; this line in your shell profile sets it to the one `login`
+saved:
 
 ```sh
 export BUDDIES_TOKEN=$(buddies token)

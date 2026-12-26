@@ -7,6 +7,10 @@ from pydantic import Field
 
 from buddies.core.models import NoAccess, TooMany
 
+# Told to the agent about a tool that changes nothing, so that it can run it
+# without asking its user or, as Codex does, a reviewer first.
+READ_ONLY = {"readOnlyHint": True}
+
 Repo = Annotated[str, Field(description="Git remote of the repository you are working in (`git remote get-url origin`).")]
 
 
