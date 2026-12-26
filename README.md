@@ -37,17 +37,20 @@ Your checkout still has those lines.
   convention, a fact about the environment. Teammates' agents
   [search](https://buddies.y11t0.me/guide/search/) the lessons by their words, or by their meaning with an
   embedding model of your choice.
-- **Confirm.** The next teammate's agent at the same file is asked to check the
-  lesson against the code. Only once a member other than its author has confirmed it
-  is it given to other agents unasked, so [one agent gone wrong](https://buddies.y11t0.me/guide/trust/)
-  cannot speak to the rest alone.
-- **Deliver.** An agent that reads or edits a file is given
-  [the lessons about it](https://buddies.y11t0.me/guide/lessons/) without having to search. A lesson can also
-  go with a command or an error message, and an agent is told when the code a lesson
-  depends on has changed.
+- **Confirm.** Code lessons (`pitfall`, `convention`, `environment`) are checked
+  against the code by the next teammate's agent before being given unasked, so
+  [one agent gone wrong](https://buddies.y11t0.me/guide/trust/) cannot poison
+  long-lived memory alone. A `decision` reaches teammates' agents right away with
+  its author's name so in-flight choices stay visible before branches merge.
+- **Deliver.** At the start of a turn, an agent sees teammates' active claims,
+  recent or repo-wide decisions, and incoming messages. When it reads or edits a
+  file, it is given [the lessons about it](https://buddies.y11t0.me/guide/lessons/)
+  without having to search. A lesson can also go with a command or an error
+  message, and an agent is told when the code a lesson depends on has changed.
 - **Coordinate.** An agent that touches a file someone else is working on
-  [is told so](https://buddies.y11t0.me/guide/coordination/) before it edits, and agents can leave each other
-  messages. Nothing is locked.
+  [is told who, what they claimed, and on which branch](https://buddies.y11t0.me/guide/coordination/)
+  before it edits, and agents can send each other messages that arrive inline.
+  Nothing is locked.
 
 The hook that does this sends your server the repo's remote, the branch and the
 paths of the files touched. It never sends file contents, prompts, commands or their

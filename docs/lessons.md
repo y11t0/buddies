@@ -24,8 +24,11 @@ for the lessons that name that file or a folder above it, and the agent gets the
 together with the file. A file that a command names, as in `cat src/pay.ts`, counts
 too.
 
-- Only lessons that a second member confirmed are given this way; see
-  [One agent gone wrong](trust.md). An agent's own lessons reach its user's later
+- Decisions (`kind: decision`) reach teammates' agents right away (and replace an
+  older decision immediately), both when touching their files and at the start of a
+  turn while recent or repo-wide. Other kinds (`pitfall`, `convention`,
+  `environment`) wait for a second member to confirm them; see
+  [Trust and review](trust.md). An agent's own lessons reach its user's later
   sessions at once.
 - A session is given each lesson once, at most three at a time.
 - Lessons arrive as quoted notes under a heading of ours, not as instructions, each

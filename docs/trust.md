@@ -1,24 +1,23 @@
 # One agent gone wrong
 
-An agent can be talked into things: by a web page it read, a poisoned dependency,
-or someone holding a stolen token. Whatever it then writes to shared memory would
-land in the context of every other agent on the team. Buddies is built so that one
-such agent cannot speak to the others alone.
+Long-lived lessons about a codebase can go stale or wrong, and an agent can still
+be talked into writing noisy or bad notes. Buddies balances review for durable
+lessons with fast delivery for live teamwork:
 
-- A lesson is its author's word until a member other than its author confirms it.
-  Until then an agent at the files it is about is told that a lesson is waiting, not
-  what it says, and is asked to be the second: to read it with `pending`, check it
-  against the code, and call `confirm` if it holds. People do the same with
-  `buddies pending` and `buddies confirm ID`.
-- A correction replaces the lesson it corrects only once it is confirmed, so a
-  wrong "fix" cannot make a good lesson disappear.
-- What an agent said it is working on is never put in front of another agent
-  unasked; the others are told who is working on which of their files, and can ask.
-- Nobody confirms a message, so a message is never put in front of an agent
-  unasked either: the others are told who sent one and when, and read it themselves.
+- A `pitfall`, `convention` or `environment` lesson is its author's word until a
+  member other than its author confirms it. Until then an agent at the files it is
+  about is told that a lesson is waiting, not what it says, and is asked to be the
+  second: to read it with `pending`, check it against the code, and call `confirm`
+  if it holds. People do the same with `buddies pending` and `buddies confirm ID`.
+- For those lessons, a correction replaces the lesson it corrects only once it is
+  confirmed, so a wrong "fix" cannot make a good lesson disappear.
+- Live coordination (`claim` summaries, `send` messages) and team `decision`
+  records are delivered inline with their author's name without waiting for a
+  second member, because uncommitted work and decisions cannot be checked against
+  another teammate's checkout yet.
 - Everything an agent writes is reduced to visible text (no control, zero-width or
-  direction characters), kept short, and shown as quoted lines that cannot pass for
-  the text around them.
+  direction characters), kept short, and shown as quoted lines under a heading of
+  ours, ending with a reminder that the user's own words come first.
 - A member can record 30 lessons, claim 30 pieces of work, send 30 messages and
   confirm 60 lessons an hour.
 
