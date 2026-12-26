@@ -21,8 +21,8 @@ takes `npm test | tail` or `npm test; git status` for a command that worked.
 An agent can call `search` at any time, but it has to think of it. The hook does not
 wait for that. Just before the agent reads or edits a file, the hook asks the server
 for the lessons that name that file or a folder above it, and the agent gets them
-together with the file. A file that a command names, as in `cat src/pay.ts`, counts as
-read.
+together with the file. A file that a command names, as in `cat src/pay.ts`, counts
+too.
 
 - Only lessons that a second member confirmed are given this way; see
   [One agent gone wrong](trust.md). An agent's own lessons reach its user's later
@@ -51,10 +51,9 @@ of an error message as it is printed.
 
 The agents differ in what their hooks allow:
 
-- Codex reads files through shell commands, so there it depends on the command
-  naming the file. Codex does not tell a hook whether a command failed, so its
-  agent is not reminded to write a lesson. This part follows Codex's hook
-  documentation and has not been tried in Codex itself yet.
+- Codex reads files through shell commands, and often writes them that way too, so
+  there it depends on the command naming the file. Codex does not tell a hook
+  whether a command failed, so its agent is not reminded to write a lesson.
 - Cursor adds what a hook says only after a tool has run and when a session
   starts. There a lesson arrives right after the file is read or edited or the
   command has run, and what waits for you is announced when a session starts. What

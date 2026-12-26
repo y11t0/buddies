@@ -12,8 +12,10 @@
 //! A command, and what it printed, are looked through for the
 //! triggers of the repo's lessons, here on this machine: neither is sent to
 //! the server. The repo's files that a command names are asked about like any
-//! others, since agents often read a file with `cat`. When a command works that failed earlier in the session, the
-//! agent is reminded, once, to record what it found out.
+//! others, since agents often read a file with `cat`; those that changed while
+//! it ran are reported as edits, since they often write one that way too. When a
+//! command works that failed earlier in the session, the agent is reminded,
+//! once, to record what it found out.
 //!
 //! Claude Code and Codex run it before a tool, and when the user sends a
 //! prompt. Cursor takes what a hook says only after a tool has run and when a
@@ -92,6 +94,10 @@ struct Event {
     tool_name: String,
     #[serde(default)]
     tool_input: Value,
+    /// The same before a tool runs and after it has.
+    tool_use_id: Option<String>,
+    /// How many milliseconds a tool took, from Cursor.
+    duration: Option<f64>,
     /// What a failed command printed, from Claude Code.
     #[serde(default)]
     error: Value,
@@ -225,24 +231,31 @@ fn deliver() -> Result<(), Failure> {
     let found = match about {
         About::Command => {
             let (repo, mut session) = (repo()?, session()?);
+            let began = session.began(&event)?;
             let fixed = match event.worked() {
                 Some(true) => learned(event.command(), &mut session)?,
                 Some(false) => session.note_failed(event.command()).map(|()| None)?,
                 None => None,
             };
             let by_text = about_command(&event.said(), &repo, &mut session, &config)?;
-            let by_file = match named(event.command(), cwd) {
-                named if named.is_empty() => None,
-                named => about_files(&event, cwd, &named, &repo, &mut session, &config)?,
+            let named = named(event.command(), cwd);
+            let written = changed_since(began, &named);
+            let by_file = match (written.is_empty(), named.is_empty()) {
+                (false, _) => about_files(&written, true, cwd, &repo, &mut session, &config)?,
+                (true, false) => about_files(&named, false, cwd, &repo, &mut session, &config)?,
+                (true, true) => None,
             };
             let said: Vec<String> = [by_text, by_file, fixed].into_iter().flatten().collect();
             (!said.is_empty()).then(|| said.join("\n"))
         }
         About::Files => match touched(&event, dialect, cwd) {
             touched if touched.is_empty() => None,
-            touched => about_files(&event, cwd, &touched, &repo()?, &mut session()?, &config)?,
+            touched => {
+                let editing = EDITING.contains(&event.tool_name.as_str());
+                about_files(&touched, editing, cwd, &repo()?, &mut session()?, &config)?
+            }
         },
-        About::Turn => about_files(&event, cwd, &[], &repo()?, &mut session()?, &config)?,
+        About::Turn => about_files(&[], false, cwd, &repo()?, &mut session()?, &config)?,
     };
     if let Some(text) = found {
         println!("{}", dialect.say(&event.hook_event_name, &text));
@@ -250,18 +263,17 @@ fn deliver() -> Result<(), Failure> {
     Ok(())
 }
 
-/// What the server has about the files a tool names, or with no file, at the
-/// start of a turn, who sent the member a message.
+/// What the server has about the files a tool reads or edits, or with no file,
+/// at the start of a turn, who sent the member a message.
 fn about_files(
-    event: &Event,
-    cwd: &Path,
     touched: &[PathBuf],
+    editing: bool,
+    cwd: &Path,
     repo: &Repo,
     session: &mut Session,
     config: &Config,
 ) -> Result<Option<String>, Failure> {
     // An edit is always reported; a file that is only read is asked about now and then.
-    let editing = EDITING.contains(&event.tool_name.as_str());
     let files: Vec<String> = touched
         .iter()
         .filter_map(|file| repo.relative(cwd, file))
@@ -382,11 +394,11 @@ fn touched(event: &Event, dialect: Dialect, cwd: &Path) -> Vec<PathBuf> {
 }
 
 /// The files a command names, as far as its words tell: `cat src/pay.ts src/*.css`.
-/// Whether it changes them it does not say, so they count as read.
 fn named(command: &str, cwd: &Path) -> Vec<PathBuf> {
     let here = glob::Pattern::escape(&cwd.to_string_lossy());
-    let files = command.split_whitespace().flat_map(|word| {
-        let word = word.trim_matches(|c| "\"'`();".contains(c));
+    let words = command.split(|c: char| c.is_whitespace() || "\"'`<>;|&".contains(c));
+    let files = words.flat_map(|word| {
+        let word = word.trim_matches(['(', ')']);
         // A shell reads `**` as `*` unless told otherwise, and a hook has no time to walk a tree.
         let word = word.replace("**", "*");
         match word.contains('*') && !word.starts_with('/') {
@@ -398,8 +410,20 @@ fn named(command: &str, cwd: &Path) -> Vec<PathBuf> {
             false => vec![cwd.join(word)],
         }
     });
-    let files = files.filter(|file| file.is_file());
+    let mut known = HashSet::new();
+    let files = files.filter(|file| file.is_file() && known.insert(file.clone()));
     files.take(FILES_NAMED).collect()
+}
+
+/// The files among these that were written since a command began. A command does
+/// not say what it changes, but the files it names tell when they last changed.
+fn changed_since(began: Option<u64>, files: &[PathBuf]) -> Vec<PathBuf> {
+    let written = |file: &&PathBuf| {
+        let at = fs::metadata(file).and_then(|meta| meta.modified()).ok();
+        let at = at.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        began.is_some_and(|began| at.is_some_and(|at| at.as_secs() >= began))
+    };
+    files.iter().filter(written).cloned().collect()
 }
 
 /// What the agent adds to the model's context, if there is anything to say.
@@ -542,6 +566,8 @@ fn messages(messages: &[Message]) -> Option<String> {
 struct Session {
     file: File,
     checked: HashMap<String, u64>,
+    /// When each command began, by the id of the tool call.
+    began: HashMap<String, u64>,
     /// What the session was given: lessons and others' work.
     seen: Vec<String>,
     /// The waiting lessons and messages the session was pointed to, without being given them.
@@ -584,6 +610,7 @@ impl Session {
         let mut session = Session {
             file,
             checked: HashMap::new(),
+            began: HashMap::new(),
             seen: Vec::new(),
             noted: Vec::new(),
             tried: Vec::new(),
@@ -600,6 +627,13 @@ impl Session {
                 }
                 Some(("reminded", _)) => session.reminded = true,
                 Some(("failed", at)) => session.failed = at.parse().unwrap_or(0),
+                Some(("began", rest)) => {
+                    if let Some((at, id)) = rest.split_once(' ') {
+                        session
+                            .began
+                            .insert(id.to_string(), at.parse().unwrap_or(0));
+                    }
+                }
                 Some(("checked", rest)) => {
                     if let Some((at, file)) = rest.split_once(' ') {
                         let at = at.parse().unwrap_or(0);
@@ -610,6 +644,23 @@ impl Session {
             }
         }
         Ok(session)
+    }
+
+    /// When the command of this event began, once it has ended. Claude Code and
+    /// Codex run the hook before it too, and the time is kept then; Cursor says
+    /// how long it took.
+    fn began(&mut self, event: &Event) -> io::Result<Option<u64>> {
+        if let Some(took) = event.duration {
+            return Ok(Some(now().saturating_sub((took / 1000.0).ceil() as u64)));
+        }
+        let Some(id) = &event.tool_use_id else {
+            return Ok(None);
+        };
+        if event.hook_event_name == "PreToolUse" {
+            self.append(format!("began {} {id}\n", now()))?;
+            return Ok(None);
+        }
+        Ok(self.began.get(id).copied())
     }
 
     fn is_due(&self, file: &str) -> bool {
@@ -876,6 +927,46 @@ mod tests {
         assert_eq!(named("cat src/*.ts"), ["src/pay.ts", "src/tax.ts"]);
         assert_eq!(named("cat src/**/*.ts"), ["src/deep/old.ts"]);
         assert!(named("npm test -- src missing.ts *.zip").is_empty());
+        assert_eq!(
+            named("cat <<EOF >src/pay.ts\nhi\nEOF\npython3 -c 'open(\"notes.md\")'"),
+            ["src/pay.ts", "notes.md"]
+        );
+        assert_eq!(named("cat notes.md && wc -l notes.md"), ["notes.md"]);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_file_written_while_a_command_ran_counts_as_edited() {
+        let root = std::env::temp_dir().join(format!("buddies-written-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let [read, written] = ["read.ts", "written.ts"].map(|file| root.join(file));
+        for file in [&read, &written] {
+            fs::write(file, "").unwrap();
+        }
+        let hour_ago = SystemTime::now() - Duration::from_secs(60 * 60);
+        let file = File::options().write(true).open(&read).unwrap();
+        file.set_modified(hour_ago).unwrap();
+        let session = || Session::read(&root.join("session")).unwrap();
+        let ran = |event: &str, tool: &str, about: Value| {
+            session().began(&command(event, tool, about)).unwrap()
+        };
+
+        assert_eq!(
+            ran("PreToolUse", "Bash", json!({"tool_use_id": "t1"})),
+            None
+        );
+        let began = ran("PostToolUse", "Bash", json!({"tool_use_id": "t1"}));
+        assert!(began.is_some_and(|at| now() - at < 60));
+        assert_eq!(
+            ran("PostToolUse", "Bash", json!({"tool_use_id": "t2"})),
+            None
+        );
+        let took = ran("postToolUse", "Shell", json!({"duration": 90_000}));
+        assert!(took.is_some_and(|at| (90..150).contains(&(now() - at))));
+
+        let files = [read, written.clone(), root.join("gone.ts")];
+        assert_eq!(changed_since(began, &files), [written]);
+        assert!(changed_since(None, &files).is_empty());
         fs::remove_dir_all(&root).ok();
     }
 

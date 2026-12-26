@@ -8,8 +8,9 @@ branches are merged. Buddies makes that visible while it is still cheap:
 
 - When an agent starts a task it calls `claim` with one sentence about the task and
   the files it expects to change, and is shown what the others are doing.
-- The hook reports each file an agent edits, with the branch it is on. It sees the
-  agent's editing tools; a file changed by a command such as `sed -i` counts as read.
+- The hook reports each file an agent edits, with the branch it is on: through its
+  editing tools, or by a command that names the file, such as `sed -i` or
+  `cat > src/pay.ts`. A command that changes a file without naming it goes unseen.
 - An agent that reads or edits a file someone else is working on is told who and on
   which branch, once per session, before the tool runs; `working` shows what they
   said they are doing. Your own agent in a second checkout on another branch counts
