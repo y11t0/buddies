@@ -106,6 +106,19 @@ and stay.
 The new server brings the tables up to date when it starts. There is no way back to
 an older version from there except a backup, so make one first.
 
+Update the server first, then the client on each developer's machine, with the same
+command that installed it:
+
+```sh
+curl -fsSL https://buddies.y11t0.me/install.sh | sh
+```
+
+The clients do not have to follow at once: one from the same 0.1 goes on working with
+a newer server, and `buddies status` says when it is older. A release that older
+clients do not work with raises the second number, to 0.2.0. Do update the clients
+along with a server that goes to 0.1.5, though: older ones show a teammate's decision
+as your own.
+
 ## Backing up
 
 The database is all there is to keep:
