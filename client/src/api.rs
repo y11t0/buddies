@@ -5,6 +5,10 @@ use ureq::Agent;
 
 use crate::config::Config;
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// How every request names this client, for a server that has to treat an older one differently.
+pub const CLIENT: &str = concat!("buddies/", env!("CARGO_PKG_VERSION"));
+
 /// The team's Buddies server, as the member in the config.
 pub struct Server {
     url: String,
@@ -15,6 +19,18 @@ pub struct Server {
 #[derive(Deserialize)]
 pub struct Health {
     pub version: String,
+}
+
+impl Health {
+    /// Whether the server is from a later release than this client.
+    pub fn is_ahead(&self) -> bool {
+        let numbers = |version: &str| -> Option<Vec<u64>> {
+            version.split('.').map(|part| part.parse().ok()).collect()
+        };
+        numbers(VERSION)
+            .zip(numbers(&self.version))
+            .is_some_and(|(client, server)| client < server)
+    }
 }
 
 #[derive(Deserialize)]
@@ -132,6 +148,7 @@ impl Server {
     pub fn new(config: &Config, timeout: Duration) -> Server {
         let agent = Agent::config_builder()
             .timeout_global(Some(timeout))
+            .user_agent(CLIENT)
             .build()
             .into();
         Server {
@@ -214,5 +231,64 @@ impl Server {
 
     fn bearer(&self) -> String {
         format!("Bearer {}", self.token)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    use super::*;
+
+    #[test]
+    fn a_request_names_the_client_and_its_version() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = Config {
+            server: Some(format!("http://{}", listener.local_addr().unwrap())),
+            ..Config::default()
+        };
+        let asked = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let lines = BufReader::new(&stream).lines().map(Result::unwrap);
+            let head: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+            let answer = "HTTP/1.1 200 OK\r\nContent-Length: 19\r\n\r\n{\"version\":\"0.1.0\"}";
+            stream.write_all(answer.as_bytes()).unwrap();
+            head
+        });
+
+        Server::new(&config, Duration::from_secs(5))
+            .health()
+            .unwrap();
+
+        let named = format!("user-agent: buddies/{VERSION}");
+        let head = asked.join().unwrap();
+        assert!(
+            head.iter().any(|line| line.to_lowercase() == named),
+            "{head:?}"
+        );
+    }
+
+    #[test]
+    fn a_server_is_ahead_only_with_a_later_release() {
+        let ahead = |version: &str| {
+            let version = version.to_string();
+            Health { version }.is_ahead()
+        };
+        let [major, minor, patch] = VERSION
+            .split('.')
+            .map(|part| part.parse::<u64>().unwrap())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("{VERSION} has three parts");
+        };
+
+        // Compared as numbers, so 0.1.10 comes after 0.1.9.
+        assert!(ahead(&format!("{major}.{minor}.{}", patch + 10)));
+        assert!(ahead(&format!("{major}.{}.0", minor + 1)));
+        assert!(!ahead(VERSION));
+        assert!(!ahead("0.0.99"));
+        assert!(!ahead("unknown"));
     }
 }

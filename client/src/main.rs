@@ -22,6 +22,7 @@ use crate::config::Config;
 use crate::repo::Repo;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+const INSTALL: &str = "curl -fsSL https://buddies.y11t0.me/install.sh | sh";
 
 /// Connects your coding agents to your team's Buddies server.
 #[derive(Parser)]
@@ -158,7 +159,10 @@ fn status() -> ExitCode {
             return fail(&message, &error.to_string());
         }
     };
-    let up = format!("{} is up, server {}", config.server(), health.version);
+    let mut up = format!("{} is up, server {}", config.server(), health.version);
+    if health.is_ahead() {
+        up += &format!("\n    This client is older. Update it: {INSTALL}");
+    }
     if config.token.is_none() {
         return done(&up, "You are not signed in. Run: buddies login");
     }

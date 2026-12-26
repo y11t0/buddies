@@ -19,6 +19,8 @@ use sha2::{Digest, Sha256};
 use ureq::Agent;
 use url::Url;
 
+use crate::api::CLIENT;
+
 type Failure = Box<dyn Error>;
 
 /// How long a person has to sign in once the browser has opened.
@@ -50,7 +52,7 @@ struct Answer {
 /// An agent for the requests of a sign-in, which wait on the identity provider.
 pub fn agent() -> Agent {
     let config = Agent::config_builder().timeout_global(Some(Duration::from_secs(30)));
-    config.build().into()
+    config.user_agent(CLIENT).build().into()
 }
 
 /// How the server signs people in; nothing from a server that only takes tokens.
