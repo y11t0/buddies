@@ -1,6 +1,6 @@
 [project]
 name = "buddies-server"
-version = "0.1.5"
+version = "0.1.6"
 description = "Shared memory and coordination server for a team's coding agents"
 license = "Apache-2.0"
 authors = [
