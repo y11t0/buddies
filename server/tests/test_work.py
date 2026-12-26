@@ -35,6 +35,16 @@ async def test_a_teammate_changing_the_same_file_is_reported_once(
 
 
 @pytest.mark.anyio
+async def test_an_edit_past_showing_is_dropped_with_the_next_one(conn: AsyncConnection, ada: Member) -> None:
+    await work.edited(conn, ada, SHOP, "main", [PAY, MONEY])
+    await conn.execute("update edits set at = now() - interval '5 hours'")
+
+    await work.edited(conn, ada, SHOP, "main", [PAY])
+
+    assert await (await conn.execute("select path from edits")).fetchall() == [(PAY,)]
+
+
+@pytest.mark.anyio
 async def test_your_own_edits_count_only_from_another_branch(conn: AsyncConnection, ada: Member) -> None:
     await work.edited(conn, ada, SHOP, "main", [PAY])
 

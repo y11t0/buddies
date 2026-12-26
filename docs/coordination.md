@@ -19,7 +19,8 @@ branches are merged. Buddies makes that visible while it is still cheap:
   what it changed, with a message.
 
 Nothing is locked and nothing has to be released: work stops being shown four hours
-after it was said or last seen. To see it yourself, run this inside the repo:
+after it was said or last seen, and the record of who edited which file is deleted
+with the next edit after that. To see it yourself, run this inside the repo:
 
 ```sh
 buddies who

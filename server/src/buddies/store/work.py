@@ -33,6 +33,13 @@ on conflict (repo_id, member_id, branch, path) do update set at = now()
 """
 )
 
+# An edit nobody is shown any more is of no use to anybody. Hooks run side by
+# side, so one leaves alone the rows another is at.
+_FORGET = """
+delete from edits
+where id in (select id from edits where at <= now() - %(live)s for update skip locked)
+"""
+
 # Claims and edits in one shape, newest first. An edit is one file on one branch.
 _LIVE = """
 select w.id, m.name as member, m.id = %(reader_id)s as yours, w.summary, w.paths, w.branch,
@@ -57,9 +64,13 @@ async def claim(conn: AsyncConnection, member: Member, remote: str, summary: str
 
 
 async def edited(conn: AsyncConnection, member: Member, remote: str, branch: str, files: list[str]) -> None:
-    """Note the files a member's agent is changing on a branch. Hooks repeat it on every edit."""
+    """Note the files a member's agent is changing on a branch, and drop what is past showing.
+
+    Hooks repeat it on every edit.
+    """
     await teams.check(conn, member, remote)
     await conn.execute(_EDITED, {"remote": remote, "member_id": member.id, "branch": branch, "files": files})
+    await conn.execute(_FORGET, {"live": LIVE})
 
 
 async def everyone(conn: AsyncConnection, reader: Member, remote: str) -> list[Work]:
