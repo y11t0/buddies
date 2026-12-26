@@ -96,9 +96,10 @@ Claude Code plugin, and other MCP clients.
 
 ## Status
 
-Early development. Claude Code is the agent it has been used with. The hooks for
-Codex and Cursor follow those tools' documentation and have not been tried in them
-yet, and sign-in has not been run against a real identity provider.
+Early development. Claude Code is the agent it has been used with, and the hook and
+the tools have been tried in Codex. The hook for Cursor follows its documentation and
+has not been tried there yet, and sign-in has not been run against a real identity
+provider.
 
 ## License
 
