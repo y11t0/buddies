@@ -1,0 +1,22 @@
+name: Site
+
+# The website shows the guide and parts of the README as they were when it was
+# built. When they change, this asks Vercel to build it again. The address to ask
+# is a secret; without one, as in a fork, there is nothing to do.
+on:
+  push:
+    branches: [main]
+    paths: [docs/**, README.md]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    env:
+      HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
+    steps:
+      - name: Ask for a new build of the site
+        if: env.HOOK != ''
+        run: curl -fsS --retry 3 -X POST "$HOOK" > /dev/null
