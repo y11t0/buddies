@@ -63,7 +63,7 @@ async def test_an_edit_is_about_one_file_not_every_file_of_that_name(
 
 
 @pytest.mark.anyio
-async def test_claimed_work_is_reported_to_agents_touching_its_files(
+async def test_claimed_work_is_reported_with_its_summary_on_file_touch_and_turn_start(
     conn: AsyncConnection, ada: Member, enroll: Enroll
 ) -> None:
     grace = await enroll("grace")
@@ -71,10 +71,24 @@ async def test_claimed_work_is_reported_to_agents_touching_its_files(
 
     [found] = await near(conn, ada, "main", PAY, "README.md")
 
-    # Only the fact that she said it is passed on, about the reader's own file.
-    assert (found.member, found.summary, found.paths, found.branch) == ("grace", None, [PAY], None)
+    assert (found.member, found.summary, found.paths, found.branch) == (
+        "grace",
+        "Move payment amounts to integer cents",
+        [PAY],
+        None,
+    )
     assert await near(conn, ada, "main", MONEY) == []
     assert await near(conn, grace, "grace/cents", PAY) == []
+
+    # At the start of a turn (no files yet), teammates' active claims are returned with their paths.
+    [at_turn] = await near(conn, ada, "main")
+    assert (at_turn.member, at_turn.summary, at_turn.paths) == (
+        "grace",
+        "Move payment amounts to integer cents",
+        ["src/billing/"],
+    )
+    assert await near(conn, grace, "grace/cents") == []
+
     [said] = await work.everyone(conn, ada, SHOP)
     assert (said.summary, said.paths) == ("Move payment amounts to integer cents", ["src/billing/"])
 
@@ -92,6 +106,9 @@ async def test_work_stops_being_shown_after_a_few_hours(conn: AsyncConnection, a
     await work.edited(conn, grace, SHOP, "grace/cents", [PAY])
     [found] = await work.everyone(conn, ada, SHOP)
     assert (found.paths, found.minutes) == ([PAY], 0)
+    # A wider window still shows earlier claims from the same day.
+    wider = await work.everyone(conn, ada, SHOP, work.LIVE * 2)
+    assert [each.summary for each in wider if each.summary] == ["Move payment amounts to integer cents"]
 
 
 @pytest.mark.anyio
@@ -134,14 +151,35 @@ def test_an_edit_is_noted_and_the_next_agent_is_told(http: TestClient, signed: S
     edit = {"repo": SHOP, "branch": "grace/cents", "files": [PAY], "editing": True}
     read = {"repo": SHOP, "branch": "main", "files": [PAY]}
 
-    nothing = {"lessons": [], "waiting": [], "work": [], "messages": []}
+    nothing = {"lessons": [], "waiting": [], "work": [], "messages": [], "claimed": False}
     assert http.post("/touch", json=edit, headers=grace).json() == nothing
     told = http.post("/touch", json=read, headers=ada).json()["work"]
 
     assert [(each["member"], each["branch"], each["paths"]) for each in told] == [("grace", "grace/cents", [PAY])]
     assert http.post("/touch", json=read | {"seen": [told[0]["id"]]}, headers=ada).json()["work"] == []
     assert http.get("/working", params={"repo": SHOP}, headers=ada).json() == {"work": told}
+    assert http.get("/working", params={"repo": SHOP, "hours": 24}, headers=ada).json() == {"work": told}
+    assert http.get("/working", params={"repo": SHOP, "hours": 0}, headers=ada).status_code == 422
     assert http.get("/working", headers=ada).status_code == 422
+
+
+def test_touch_reports_whether_the_member_already_claimed_work(
+    http: TestClient, signed: Signed, call: Callable[..., dict]
+) -> None:
+    ada, grace = signed("ada"), signed("grace")
+    edit = {"repo": SHOP, "branch": "main", "files": [PAY], "editing": True}
+
+    assert http.post("/touch", json=edit, headers=grace).json()["claimed"] is False
+    call(grace, "claim", repo=SHOP, summary="Move amounts to cents", paths=["src/billing/"])
+    assert http.post("/touch", json=edit, headers=grace).json()["claimed"] is True
+
+    # At turn start, Ada sees Grace's active claim with its summary.
+    [seen_claim] = http.post("/touch", json={"repo": SHOP}, headers=ada).json()["work"]
+    assert (seen_claim["member"], seen_claim["summary"], seen_claim["paths"]) == (
+        "grace",
+        "Move amounts to cents",
+        ["src/billing/"],
+    )
 
 
 def test_a_read_only_member_sees_work_and_leaves_none(http: TestClient, signed: Signed) -> None:
@@ -149,7 +187,9 @@ def test_a_read_only_member_sees_work_and_leaves_none(http: TestClient, signed: 
     edit = {"repo": SHOP, "branch": "main", "files": [PAY], "editing": True}
 
     http.post("/touch", json=edit, headers=grace)
-    told = http.post("/touch", json=edit, headers=guest).json()["work"]
+    reply = http.post("/touch", json=edit, headers=guest).json()
+    told = reply["work"]
 
+    assert reply["claimed"] is True
     assert [each["member"] for each in told] == ["grace"]
     assert [each["member"] for each in http.get("/working", params={"repo": SHOP}, headers=grace).json()["work"]] == ["grace"]

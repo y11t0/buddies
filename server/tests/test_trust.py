@@ -155,6 +155,39 @@ def test_the_hook_is_given_confirmed_lessons_and_only_a_count_of_the_rest(http: 
     assert http.get("/pending", params={"repo": SHOP}, headers=ada).json() == {"lessons": []}
 
 
+@pytest.mark.anyio
+async def test_a_decision_is_given_and_supersedes_without_second_member_confirmation(
+    conn: AsyncConnection, ada: Member, enroll: Enroll
+) -> None:
+    grace, linus = await enroll("grace"), await enroll("linus")
+    first = await records.remember(
+        conn,
+        grace,
+        SHOP,
+        NewRecord(kind=Kind.DECISION, summary="Amounts are integer cents", detail="details", paths=[PAY]),
+    )
+
+    about = await records.about(conn, ada, SHOP, [PAY])
+    assert (about.given, about.waiting) == ([first], [])
+    assert await records.decisions(conn, ada, SHOP) == [first]
+
+    revised = await records.remember(
+        conn,
+        ada,
+        SHOP,
+        NewRecord(
+            kind=Kind.DECISION,
+            summary="Amounts are minor units per currency",
+            detail="details",
+            paths=[PAY],
+            supersedes=first.id,
+        ),
+    )
+
+    assert (await records.about(conn, linus, SHOP, [PAY])).given == [revised]
+    assert await records.decisions(conn, linus, SHOP) == [revised]
+
+
 def test_only_the_tools_that_change_nothing_say_so(http: TestClient, signed: Signed) -> None:
     tools = ask_on(http, signed("ada"), "tools/list")["tools"]
 

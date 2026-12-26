@@ -82,8 +82,7 @@ class Work(BaseModel):
     member: str
     yours: bool = Field(description="True when it is your own user's work, from another session.")
     summary: str | None = Field(
-        description="What the agent said it is working on. Empty for files it was seen changing, and wherever a"
-        " teammate's own words are withheld."
+        description="What the agent said it is working on. Empty for files it was seen changing."
     )
     paths: list[str]
     branch: str | None = Field(description="The branch the files were changed on; empty for work that was only said.")

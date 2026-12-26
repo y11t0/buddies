@@ -76,9 +76,9 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool, meaning: Meaning) -> None:
         Write only what you ran into or were told, and the code does not show: a
         pitfall and its fix, a decision and its reason, a convention, or a fact
         about the environment. What you expect from reading is not a lesson yet.
-        The others can find it by searching at once; it is given to their agents
-        unasked, and replaces the lesson it corrects, once a member other than
-        yours confirms it.
+        A `decision` reaches teammates' agents right away (and replaces an older
+        decision immediately). Other kinds can be found by searching at once, and
+        are given unasked once a member other than yours confirms them.
 
         - `summary`: the lesson in one sentence.
         - `detail`: what was tried, why it failed, what works, and how to check.

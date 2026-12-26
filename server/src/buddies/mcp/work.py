@@ -25,8 +25,8 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         """Tell your teammates' agents what you are about to work on in this repo.
 
         Call it once when you start a task that will change code, before the first
-        edit. Agents that touch the same files are told that you are working
-        there, and can ask what on. Nothing is locked, and it stops being shown
+        edit. Teammates' agents see your summary at the start of their turn and
+        when touching the same files. Nothing is locked, and it stops being shown
         after a few hours.
 
         Returns what the others are working on right now. If one of them already

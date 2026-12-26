@@ -7,7 +7,7 @@ from psycopg.errors import ForeignKeyViolation
 from psycopg.rows import class_row, dict_row
 from psycopg.types.json import Jsonb
 
-from buddies.core.models import EVERYONE, CannotSupersede, Member, NewRecord, NotYourTeam, OwnLesson, Record, Unknown
+from buddies.core.models import EVERYONE, CannotSupersede, Kind, Member, NewRecord, NotYourTeam, OwnLesson, Record, Unknown
 from buddies.core.paths import covers, plain_entries
 from buddies.core.search import searchable
 from buddies.store import limits, teams
@@ -17,6 +17,9 @@ from buddies.store.vectors import Vector
 # by writing it, or another member by confirming it. After that it is neither
 # found nor given until somebody confirms it again. Nothing is deleted.
 LASTS = timedelta(days=90)
+# Decisions from this recent window are also given at the start of a turn,
+# before the agent opens the specific files they mention.
+RECENT_DECISIONS = timedelta(days=7)
 
 # The repo row is created on a repo's first lesson; a lesson for a team or for everyone has none.
 _INSERT = """
@@ -43,12 +46,12 @@ left join teams t on t.id = r.team_id
 """
 
 # A lesson is hidden once a replacement counts for the reader: one that another
-# member confirmed, or one the reader wrote.
+# member confirmed, one the reader wrote, or a decision (whose author speaks for it).
 _CURRENT = """
 not exists (
     select from live_records newer
     where newer.supersedes_id = r.id
-      and (cardinality(newer.confirmed_by) > 0 or newer.author_id = %(reader_id)s)
+      and (cardinality(newer.confirmed_by) > 0 or newer.author_id = %(reader_id)s or newer.kind = 'decision')
 )
 """
 
@@ -106,15 +109,37 @@ _IN_REPO = f"{_LESSONS} where p.remote = %(remote)s and {_FRESH} and {_CURRENT} 
 _AMONG = f"{_LESSONS} where r.id = any(%(ids)s) and {_FRESH} and {_CURRENT} order by r.id desc"
 
 # What a reader's agent may be given when a command of its has a lesson's trigger:
-# as with files, only lessons another member confirmed, and the reader's own.
+# as with files, confirmed lessons, the reader's own, and decisions.
 _TRIGGERED = f"""
 {_LESSONS}
 where {_IN_REACH}
   and cardinality(r.triggers) > 0
-  and (cardinality(r.confirmed_by) > 0 or r.author_id = %(reader_id)s)
+  and (cardinality(r.confirmed_by) > 0 or r.author_id = %(reader_id)s or r.kind = 'decision')
   and {_FRESH}
   and {_CURRENT}
 order by r.id desc
+"""
+
+_DECISIONS = f"""
+{_LESSONS}
+where {_IN_REACH}
+  and r.kind = 'decision'
+  and r.created_at > now() - %(lately)s
+  and {_FRESH}
+  and {_CURRENT}
+order by r.id desc
+limit %(limit)s
+"""
+
+_TURN_DECISIONS = f"""
+{_LESSONS}
+where {_IN_REACH}
+  and r.kind = 'decision'
+  and (r.created_at > now() - %(lately)s or cardinality(r.paths) = 0)
+  and {_FRESH}
+  and {_CURRENT}
+order by r.id desc
+limit %(limit)s
 """
 
 _ONE = f"{_LESSONS} where r.id = %(id)s"
@@ -222,11 +247,44 @@ async def about(conn: AsyncConnection, reader: Member, remote: str, files: list[
         else:
             await cur.execute(_AMONG, _reader(reader) | {"ids": await _covering(conn, remote, files)})
         found = await cur.fetchall()
-    mine = [bool(record.confirmed_by) or record.author == reader.name for record in found]
+    direct = [
+        bool(record.confirmed_by) or record.author == reader.name or record.kind == Kind.DECISION
+        for record in found
+    ]
     return About(
-        given=[record for record, ok in zip(found, mine) if ok],
-        waiting=[record for record, ok in zip(found, mine) if not ok],
+        given=[record for record, ok in zip(found, direct) if ok],
+        waiting=[record for record, ok in zip(found, direct) if not ok],
     )
+
+
+async def decisions(
+    conn: AsyncConnection, reader: Member, remote: str, days: int = 14, limit: int = 50
+) -> list[Record]:
+    """Active decisions in the reader's reach recorded within the last `days` days, newest first."""
+    await teams.check(conn, reader, remote)
+    params = _reader(reader) | {
+        "remote": remote,
+        "teams": reader.teams,
+        "lately": timedelta(days=days),
+        "limit": limit,
+    }
+    async with conn.cursor(row_factory=class_row(Record)) as cur:
+        await cur.execute(_DECISIONS, params)
+        return await cur.fetchall()
+
+
+async def turn_decisions(conn: AsyncConnection, reader: Member, remote: str, limit: int = 20) -> list[Record]:
+    """Recent or repo-wide decisions to surface at the start of a turn, newest first."""
+    await teams.check(conn, reader, remote)
+    params = _reader(reader) | {
+        "remote": remote,
+        "teams": reader.teams,
+        "lately": RECENT_DECISIONS,
+        "limit": limit,
+    }
+    async with conn.cursor(row_factory=class_row(Record)) as cur:
+        await cur.execute(_TURN_DECISIONS, params)
+        return await cur.fetchall()
 
 
 async def _covering(conn: AsyncConnection, remote: str, files: list[str]) -> list[UUID]:

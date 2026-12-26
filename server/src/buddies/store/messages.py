@@ -63,8 +63,14 @@ async def waiting(conn: AsyncConnection, reader: Member, remote: str, *, read: b
     """The messages the reader's agents have yet to read. With `read`, they are being read now."""
     found = await _incoming(conn, reader, remote, LINGER)
     if read:
-        await conn.execute(_READ, {"ids": [message.id for message in found], "reader_id": reader.id})
+        await mark_read(conn, reader, [message.id for message in found])
     return found
+
+
+async def mark_read(conn: AsyncConnection, reader: Member, ids: list[UUID]) -> None:
+    """Record that one of the reader's agents received these messages."""
+    if ids:
+        await conn.execute(_READ, {"ids": ids, "reader_id": reader.id})
 
 
 async def recent(conn: AsyncConnection, reader: Member, remote: str) -> list[Message]:

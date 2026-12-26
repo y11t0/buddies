@@ -35,9 +35,9 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         will still be true next month, `remember` it instead; to say what you are
         working on, `claim` it.
 
-        Their agents are told that a message is waiting when their next turn starts
-        or when they next touch a file in this repo, and read it when they choose.
-        Do not wait for an answer: one, if it comes, reaches you the same way.
+        Their agents receive the message at the start of their next turn or when
+        they next touch a file in this repo. Do not wait for an answer: one, if it
+        comes, reaches you the same way.
         """
         try:
             async with pool.connection() as conn:

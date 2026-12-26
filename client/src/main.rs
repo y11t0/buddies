@@ -45,7 +45,17 @@ enum Command {
     /// Check the server and who you are signed in as.
     Status,
     /// See what agents are working on in this repo right now.
-    Who,
+    Who {
+        /// How many hours back to look (claims stay longer than file edits).
+        #[arg(long, default_value_t = 4, value_parser = clap::value_parser!(u32).range(1..=168))]
+        hours: u32,
+    },
+    /// Read active team decisions recorded in this repo.
+    Decisions {
+        /// How many days back to look.
+        #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u32).range(1..=90))]
+        days: u32,
+    },
     /// Read the messages agents sent you in this repo.
     Inbox,
     /// Read the lessons in this repo that only their author has checked so far.
@@ -76,7 +86,8 @@ fn main() -> ExitCode {
         }
         Some(Command::Login { server, token }) => login(server, token),
         Some(Command::Status) => status(),
-        Some(Command::Who) => who(),
+        Some(Command::Who { hours }) => who(hours),
+        Some(Command::Decisions { days }) => decisions(days),
         Some(Command::Inbox) => inbox(),
         Some(Command::Pending) => pending(),
         Some(Command::Confirm { id }) => confirm(&id),
@@ -169,18 +180,21 @@ fn status() -> ExitCode {
     }
 }
 
-fn who() -> ExitCode {
+fn who(hours: u32) -> ExitCode {
     let (repo, config) = match here() {
         Ok(here) => here,
         Err(failed) => return failed,
     };
-    let work = match Server::new(&config, TIMEOUT).working(&repo.remote) {
+    let work = match Server::new(&config, TIMEOUT).working(&repo.remote, hours) {
         Ok(work) => work,
         Err(error) => return refused(&config, error),
     };
     if work.is_empty() {
-        let nobody = "No agent is working in this repo right now.";
-        print!("{}", ui::entry(nobody, &[]));
+        let nobody = match hours {
+            4 => "No agent is working in this repo right now.".to_string(),
+            hours => format!("No agent work recorded in this repo in the last {hours} hours."),
+        };
+        print!("{}", ui::entry(&nobody, &[]));
     }
     for each in work {
         let name = if each.yours { "you" } else { &each.member };
@@ -190,7 +204,31 @@ fn who() -> ExitCode {
             (None, Some(branch)) if !branch.is_empty() => format!("changing files on {branch}"),
             _ => "changing files".to_string(),
         };
-        print!("{}", ui::entry(&title, &[doing, listed(&each.paths)]));
+        let mut lines = vec![doing];
+        if !each.paths.is_empty() {
+            lines.push(listed(&each.paths));
+        }
+        print!("{}", ui::entry(&title, &lines));
+    }
+    ExitCode::SUCCESS
+}
+
+fn decisions(days: u32) -> ExitCode {
+    let (repo, config) = match here() {
+        Ok(here) => here,
+        Err(failed) => return failed,
+    };
+    let lessons = match Server::new(&config, TIMEOUT).decisions(&repo.remote, days) {
+        Ok(lessons) => lessons,
+        Err(error) => return refused(&config, error),
+    };
+    if lessons.is_empty() {
+        let none = format!("No decisions recorded in this repo in the last {days} days.");
+        print!("{}", ui::entry(&none, &[]));
+        return ExitCode::SUCCESS;
+    }
+    for lesson in &lessons {
+        print_lesson(lesson, &repo);
     }
     ExitCode::SUCCESS
 }
@@ -234,32 +272,7 @@ fn pending() -> ExitCode {
         Err(error) => return refused(&config, error),
     };
     for lesson in &lessons {
-        let day = lesson.created_at.get(..10).unwrap_or(&lesson.created_at);
-        let mut lines: Vec<String> = lesson.detail.lines().map(String::from).collect();
-        lines.extend(
-            lesson
-                .evidence
-                .iter()
-                .map(|evidence| format!("evidence: {evidence}")),
-        );
-        if !lesson.triggers.is_empty() {
-            lines.push(format!("comes with: {}", lesson.triggers.join(" · ")));
-        }
-        lines.extend(lesson.cites.iter().map(|cite| {
-            let here = match repo.has(&cite.path, &cite.text) {
-                true => "still in your checkout",
-                false => "no longer in your checkout",
-            };
-            format!("cites {} · {here}", cite.path)
-        }));
-        lines.push(format!(
-            "by {} on {day} · {}",
-            lesson.author,
-            listed(&lesson.paths)
-        ));
-        lines.push(format!("id {}", lesson.id));
-        let title = format!("[{}] {}", lesson.kind, lesson.summary);
-        print!("{}", ui::entry(&title, &lines));
+        print_lesson(lesson, &repo);
     }
     let next = match lessons.len() {
         0 => "No lesson is waiting in this repo.",
@@ -267,6 +280,40 @@ fn pending() -> ExitCode {
     };
     print!("{}", ui::entry(next, &[]));
     ExitCode::SUCCESS
+}
+
+fn print_lesson(lesson: &api::Lesson, repo: &Repo) {
+    let day = lesson.created_at.get(..10).unwrap_or(&lesson.created_at);
+    let mut lines: Vec<String> = lesson.detail.lines().map(String::from).collect();
+    lines.extend(
+        lesson
+            .evidence
+            .iter()
+            .map(|evidence| format!("evidence: {evidence}")),
+    );
+    if !lesson.triggers.is_empty() {
+        lines.push(format!("comes with: {}", lesson.triggers.join(" · ")));
+    }
+    lines.extend(lesson.cites.iter().map(|cite| {
+        let here = match repo.has(&cite.path, &cite.text) {
+            true => "still in your checkout",
+            false => "no longer in your checkout",
+        };
+        format!("cites {} · {here}", cite.path)
+    }));
+    let mut meta = format!("by {} on {day}", lesson.author);
+    if !lesson.confirmed_by.is_empty() {
+        meta += &format!(" · confirmed by {}", lesson.confirmed_by.join(", "));
+    }
+    if let Some(team) = &lesson.team {
+        meta += &format!(" · {team}");
+    } else if !lesson.paths.is_empty() {
+        meta += &format!(" · {}", listed(&lesson.paths));
+    }
+    lines.push(meta);
+    lines.push(format!("id {}", lesson.id));
+    let title = format!("[{}] {}", lesson.kind, lesson.summary);
+    print!("{}", ui::entry(&title, &lines));
 }
 
 fn confirm(id: &str) -> ExitCode {

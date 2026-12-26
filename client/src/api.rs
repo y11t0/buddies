@@ -38,16 +38,23 @@ pub struct Touch<'a> {
     pub noted: &'a [String],
 }
 
-/// What the server lets a hook put in front of the model about those files.
+fn default_true() -> bool {
+    true
+}
+
+/// What the server lets a hook put in front of the model.
 #[derive(Deserialize)]
 pub struct Told {
-    /// Lessons another member confirmed, or the reader's own.
+    /// Confirmed lessons, the reader's own lessons, and team decisions.
     pub lessons: Vec<Lesson>,
-    /// The ids of lessons only their author stands behind: counted, not shown.
+    /// The ids of unconfirmed non-decision lessons: counted, not shown.
     pub waiting: Vec<String>,
     pub work: Vec<Work>,
-    /// Messages the member's agents have yet to read: who sent each and when.
+    /// Incoming messages for the member's agents.
     pub messages: Vec<Message>,
+    /// Whether the member already has an active claim in this repo (or is read-only).
+    #[serde(default = "default_true")]
+    pub claimed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,6 +70,8 @@ pub struct Lesson {
     pub triggers: Vec<String>,
     pub author: String,
     pub created_at: String,
+    #[serde(default)]
+    pub team: Option<String>,
     pub confirmed_by: Vec<String>,
 }
 
@@ -84,7 +93,7 @@ struct Confirmed {
 }
 
 /// What a member's agent is doing in a repo: work it said it is doing, or
-/// files it was seen changing on a branch. A hook is never given `summary`.
+/// files it was seen changing on a branch.
 #[derive(Deserialize)]
 pub struct Work {
     pub id: String,
@@ -102,7 +111,7 @@ struct Working {
 }
 
 /// A note a teammate's agent sent to the member's agents, or to everyone
-/// working in the repo. A hook is never given `text`.
+/// working in the repo.
 #[derive(Deserialize)]
 pub struct Message {
     pub id: String,
@@ -158,12 +167,23 @@ impl Server {
         Ok(found.lessons)
     }
 
-    pub fn working(&self, repo: &str) -> Result<Vec<Work>, ureq::Error> {
+    pub fn working(&self, repo: &str, hours: u32) -> Result<Vec<Work>, ureq::Error> {
         let request = self.agent.get(format!("{}/working", self.url));
-        let request = request.query("repo", repo);
+        let request = request
+            .query("repo", repo)
+            .query("hours", hours.to_string());
         let request = request.header("Authorization", self.bearer());
         let found: Working = request.call()?.body_mut().read_json()?;
         Ok(found.work)
+    }
+
+    /// Active decisions recorded in this repo (and the member's teams) within the last `days` days.
+    pub fn decisions(&self, repo: &str, days: u32) -> Result<Vec<Lesson>, ureq::Error> {
+        let request = self.agent.get(format!("{}/decisions", self.url));
+        let request = request.query("repo", repo).query("days", days.to_string());
+        let request = request.header("Authorization", self.bearer());
+        let found: Lessons = request.call()?.body_mut().read_json()?;
+        Ok(found.lessons)
     }
 
     /// The repo's lessons that are waiting for a member other than their author.

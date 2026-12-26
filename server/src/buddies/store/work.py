@@ -73,10 +73,10 @@ async def edited(conn: AsyncConnection, member: Member, remote: str, branch: str
     await conn.execute(_FORGET, {"live": LIVE})
 
 
-async def everyone(conn: AsyncConnection, reader: Member, remote: str) -> list[Work]:
-    """All live work in the repo: each claim, and per member and branch the files changed there."""
+async def everyone(conn: AsyncConnection, reader: Member, remote: str, window: timedelta = LIVE) -> list[Work]:
+    """Active work in the repo within `window`: each claim, and per member and branch the files changed there."""
     merged: dict[object, Work] = {}
-    for work in await _live(conn, reader, remote):
+    for work in await _live(conn, reader, remote, window):
         key = work.id if work.summary else (work.member, work.branch)
         if key in merged:
             merged[key].paths += work.paths
@@ -85,32 +85,47 @@ async def everyone(conn: AsyncConnection, reader: Member, remote: str) -> list[W
     return list(merged.values())
 
 
-async def near(
+async def for_touch(
     conn: AsyncConnection, reader: Member, remote: str, branch: str, files: list[str], seen: list[UUID], limit: int
-) -> list[Work]:
-    """Live work that touches these files, as it may be put in front of the reader's agent unasked.
+) -> tuple[list[Work], bool]:
+    """Live work for a hook call, and whether the reader already has an active claim in this repo.
 
-    What a member said they are doing is their word alone, so only the fact
-    that they said it is passed on, about the reader's own files: `summary` is
-    empty and `paths` are the files asked about. The reader's own work counts
-    only as files changed on another branch, where a second checkout of theirs
-    collides with this one like anybody else's.
+    With files, returns teammates' claims and edits touching those files (with claim
+    summaries included), plus the reader's own edits on another branch. Without files
+    (at the start of a turn), returns teammates' active claims so the agent sees what
+    others are working on before touching any file.
     """
+    live = await _live(conn, reader, remote)
+    has_claim = any(work.yours and work.summary is not None for work in live)
     found = []
-    for work in await _live(conn, reader, remote):
-        if work.id in seen or (work.yours and (work.summary or work.branch == branch)):
+    for work in live:
+        if work.id in seen:
+            continue
+        if not files:
+            if work.summary is not None and not work.yours:
+                found.append(work)
+            continue
+        if work.yours and (work.summary or work.branch == branch):
             continue
         if work.summary is None:
             touched = [file for file in files if file == work.paths[0]]
         else:
             touched = [file for file in files if any(covers(entry, file) for entry in work.paths)]
         if touched:
-            found.append(work.model_copy(update={"summary": None, "paths": touched}))
-    return found[:limit]
+            found.append(work.model_copy(update={"paths": touched}))
+    return found[:limit], has_claim
 
 
-async def _live(conn: AsyncConnection, reader: Member, remote: str) -> list[Work]:
+async def near(
+    conn: AsyncConnection, reader: Member, remote: str, branch: str, files: list[str], seen: list[UUID], limit: int
+) -> list[Work]:
+    """Live work relevant to these files, or teammates' active claims when no files are given."""
+    found, _ = await for_touch(conn, reader, remote, branch, files, seen, limit)
+    return found
+
+
+async def _live(conn: AsyncConnection, reader: Member, remote: str, window: timedelta = LIVE) -> list[Work]:
     await teams.check(conn, reader, remote)
     async with conn.cursor(row_factory=class_row(Work)) as cur:
-        await cur.execute(_LIVE, {"remote": remote, "reader_id": reader.id, "live": LIVE})
+        await cur.execute(_LIVE, {"remote": remote, "reader_id": reader.id, "live": window})
         return await cur.fetchall()

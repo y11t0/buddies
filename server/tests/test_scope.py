@@ -74,7 +74,7 @@ def test_nothing_is_kept_about_a_repo_outside_the_scope(
 
         touch = {"repo": THEIRS, "files": ["monday.md"], "editing": True}
         assert company.post("/touch", json=touch, headers=ada).status_code == 403
-        for route in ("/triggered", "/working", "/pending", "/inbox"):
+        for route in ("/triggered", "/working", "/decisions", "/pending", "/inbox"):
             assert company.get(route, params={"repo": THEIRS}, headers=ada).status_code == 403
             assert company.get(route, params={"repo": OURS}, headers=ada).status_code == 200
         assert company.get("/whoami", headers=ada).json()["repos"] == ["github.com/acme"]

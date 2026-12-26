@@ -115,6 +115,41 @@ def test_a_member_is_told_who_they_are_and_given_lessons_about_a_file(http: Test
     assert [each["summary"] for each in found["lessons"]] == ["Verify the signature on raw bytes"]
     seen = [found["lessons"][0]["id"]]
     assert http.post("/touch", json={"repo": SHOP, "files": [HANDLER], "seen": seen}, headers=as_ada).json()["lessons"] == []
-    nothing = {"lessons": [], "waiting": [], "work": [], "messages": []}
+    nothing = {"lessons": [], "waiting": [], "work": [], "messages": [], "claimed": False}
     assert http.post("/touch", json={"repo": SHOP}, headers=as_ada).json() == nothing
     assert http.post("/touch", json={"files": [HANDLER]}, headers=as_ada).status_code == 422
+
+
+def test_decisions_are_listed_and_given_at_turn_start(
+    http: TestClient, signed: Callable[..., dict[str, str]], call: Callable[..., dict], database_url: str
+) -> None:
+    ada, grace = signed("ada"), signed("grace")
+    scoped = {"kind": "decision", "summary": "Store amounts in minor units", "detail": "No floats.", "paths": [HANDLER]}
+    repo_wide = {"kind": "decision", "summary": "Keep SQL plain without an ORM", "detail": "Direct psycopg."}
+    call(grace, "remember", repo=SHOP, lesson=scoped)
+    call(grace, "remember", repo=SHOP, lesson=repo_wide)
+
+    listed = http.get("/decisions", params={"repo": SHOP}, headers=ada).json()["lessons"]
+    assert [each["summary"] for each in listed] == [
+        "Keep SQL plain without an ORM",
+        "Store amounts in minor units",
+    ]
+    assert http.get("/decisions", params={"repo": SHOP, "days": 0}, headers=ada).status_code == 422
+
+    # At turn start, recent and repo-wide decisions arrive without waiting for a file touch.
+    turn = http.post("/touch", json={"repo": SHOP}, headers=ada).json()["lessons"]
+    assert [each["summary"] for each in turn] == [
+        "Keep SQL plain without an ORM",
+        "Store amounts in minor units",
+    ]
+
+    # Once a file-scoped decision is older than a week, turn start skips it while repo-wide decisions stay.
+    with connect(database_url) as setup:
+        setup.execute("alter table records disable trigger records_append_only")
+        setup.execute("update records set created_at = now() - interval '10 days'")
+        setup.execute("alter table records enable trigger records_append_only")
+    turn = http.post("/touch", json={"repo": SHOP}, headers=ada).json()["lessons"]
+    assert [each["summary"] for each in turn] == ["Keep SQL plain without an ORM"]
+    # Touching its file still brings the older file-scoped decision back.
+    on_file = http.post("/touch", json={"repo": SHOP, "files": [HANDLER]}, headers=ada).json()["lessons"]
+    assert [each["summary"] for each in on_file] == ["Store amounts in minor units"]

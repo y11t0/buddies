@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -51,28 +52,47 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool, scope: list[str]) -> None:
 
     @mcp.custom_route("/touch", methods=["POST"])
     async def touch(request: Request) -> JSONResponse:
-        """What an agent's hook may put in front of the model: confirmed lessons and facts about others' work.
+        """What an agent's hook puts in front of the model: lessons, decisions, active work, and messages.
 
-        Lessons that only their author stands behind are counted, not given, and
-        of a message only who sent it and when. An edit is also noted, so that
-        the others can be told in turn. The lessons given are counted, those
-        the hook gave for a trigger too, which `seen` names by the next call.
+        Confirmed lessons, the reader's own lessons, and all decisions are given directly;
+        other unconfirmed lessons are counted in `waiting`. Claim summaries and incoming
+        message texts are given directly so the agent does not need extra tool calls.
+        Without `files` (start of a turn), active teammates' claims, recent or repo-wide
+        decisions, and incoming messages are returned. An edit is also noted so others
+        can be told in turn.
         """
         member = require(READ)
         with _refusals():
             ask = Touch.model_validate_json(await request.body())
             remote = named(ask.repo)
+            seen = set(ask.seen)
+            seen_or_noted = seen | set(ask.noted)
             async with pool.connection() as conn:
-                if ask.editing and WRITE in member.scopes:
-                    await work.edited(conn, member, remote, ask.branch, ask.files)
-                found = await records.about(conn, member, remote, ask.files)
-                others = await work.near(conn, member, remote, ask.branch, ask.files, ask.seen, limit=5)
+                if ask.files:
+                    if ask.editing and WRITE in member.scopes:
+                        await work.edited(conn, member, remote, ask.branch, ask.files)
+                    found = await records.about(conn, member, remote, ask.files)
+                    lessons = [lesson for lesson in found.given if lesson.id not in seen][:3]
+                    waiting = [str(lesson.id) for lesson in found.waiting if lesson.id not in ask.noted]
+                else:
+                    recent = await records.turn_decisions(conn, member, remote)
+                    lessons = [lesson for lesson in recent if lesson.id not in seen][:3]
+                    waiting = []
+                others, has_claim = await work.for_touch(conn, member, remote, ask.branch, ask.files, ask.seen, limit=5)
                 sent = await messages.waiting(conn, member, remote)
-                lessons = [lesson for lesson in found.given if lesson.id not in ask.seen][:3]
+                deliver = [message for message in sent if message.id not in seen_or_noted]
+                await messages.mark_read(conn, member, [message.id for message in deliver])
                 await records.note_given(conn, member, [*ask.seen, *(lesson.id for lesson in lessons)])
-        waiting = [str(lesson.id) for lesson in found.waiting if lesson.id not in ask.noted]
-        unsaid = [message.model_dump(mode="json", exclude={"text"}) for message in sent if message.id not in ask.noted]
-        return JSONResponse({"lessons": _plain(lessons), "waiting": waiting, "work": _plain(others), "messages": unsaid})
+        claimed = has_claim or (WRITE not in member.scopes)
+        return JSONResponse(
+            {
+                "lessons": _plain(lessons),
+                "waiting": waiting,
+                "work": _plain(others),
+                "messages": _plain(deliver),
+                "claimed": claimed,
+            }
+        )
 
     @mcp.custom_route("/triggered", methods=["GET"])
     async def triggered(request: Request) -> JSONResponse:
@@ -93,9 +113,21 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool, scope: list[str]) -> None:
         member = require(READ)
         with _refusals():
             remote = named(request.query_params.get("repo", ""))
+            hours = _bounded(request.query_params.get("hours"), "hours", default=4, low=1, high=168)
             async with pool.connection() as conn:
-                found = await work.everyone(conn, member, remote)
+                found = await work.everyone(conn, member, remote, timedelta(hours=hours))
         return JSONResponse({"work": _plain(found)})
+
+    @mcp.custom_route("/decisions", methods=["GET"])
+    async def decisions(request: Request) -> JSONResponse:
+        """Active team decisions in the reader's reach recorded within the last days."""
+        member = require(READ)
+        with _refusals():
+            remote = named(request.query_params.get("repo", ""))
+            days = _bounded(request.query_params.get("days"), "days", default=14, low=1, high=90)
+            async with pool.connection() as conn:
+                found = await records.decisions(conn, member, remote, days=days)
+        return JSONResponse({"lessons": _plain(found)})
 
     @mcp.custom_route("/pending", methods=["GET"])
     async def pending(request: Request) -> JSONResponse:
@@ -129,6 +161,18 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool, scope: list[str]) -> None:
 
 def _plain(models: list[BaseModel]) -> list[dict]:
     return [model.model_dump(mode="json") for model in models]
+
+
+def _bounded(raw: str | None, name: str, *, default: int, low: int, high: int) -> int:
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number") from None
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be between {low} and {high}")
+    return value
 
 
 @contextmanager
