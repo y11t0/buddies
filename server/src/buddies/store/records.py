@@ -46,12 +46,14 @@ left join teams t on t.id = r.team_id
 """
 
 # A lesson is hidden once a replacement counts for the reader: one that another
-# member confirmed, one the reader wrote, or a decision (whose author speaks for it).
+# member confirmed, or one the reader wrote. A decision needs nobody's word to
+# replace a decision, but a lesson about the code still takes a second member.
 _CURRENT = """
 not exists (
     select from live_records newer
     where newer.supersedes_id = r.id
-      and (cardinality(newer.confirmed_by) > 0 or newer.author_id = %(reader_id)s or newer.kind = 'decision')
+      and (cardinality(newer.confirmed_by) > 0 or newer.author_id = %(reader_id)s
+           or (newer.kind = 'decision' and r.kind = 'decision'))
 )
 """
 

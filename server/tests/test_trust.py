@@ -188,6 +188,25 @@ async def test_a_decision_is_given_and_supersedes_without_second_member_confirma
     assert await records.decisions(conn, linus, SHOP) == [revised]
 
 
+@pytest.mark.anyio
+async def test_a_decision_hides_a_lesson_about_the_code_only_once_confirmed(
+    conn: AsyncConnection, ada: Member, enroll: Enroll
+) -> None:
+    grace, linus = await enroll("grace"), await enroll("linus")
+    pitfall = NewRecord(kind=Kind.PITFALL, summary="Never retry a charge", detail="It charges twice.", paths=[PAY])
+    lesson = await records.remember(conn, ada, SHOP, pitfall)
+    await records.confirm(conn, grace, lesson.id)
+    retry = NewRecord(kind=Kind.DECISION, summary="Retry charges", detail="details", paths=[PAY], supersedes=lesson.id)
+    decision = await records.remember(conn, grace, SHOP, retry)
+
+    async def given() -> set[str]:
+        return {each.summary for each in (await records.about(conn, linus, SHOP, [PAY])).given}
+
+    assert await given() == {"Never retry a charge", "Retry charges"}
+    await records.confirm(conn, ada, decision.id)
+    assert await given() == {"Retry charges"}
+
+
 def test_only_the_tools_that_change_nothing_say_so(http: TestClient, signed: Signed) -> None:
     tools = ask_on(http, signed("ada"), "tools/list")["tools"]
 
