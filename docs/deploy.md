@@ -94,9 +94,14 @@ container, or anywhere else with the image and the same `BUDDIES_DATABASE_URL`.
 ## Updating
 
 ```sh
+curl -fsSLO https://raw.githubusercontent.com/y11t0/buddies/main/compose.yaml
 docker compose pull
 docker compose up -d
 ```
+
+The first line matters for new settings: `BUDDIES_REPOS`, which came with 0.1.4, does
+not reach the server through an older `compose.yaml`. Your own settings are in `.env`
+and stay.
 
 The new server brings the tables up to date when it starts. There is no way back to
 an older version from there except a backup, so make one first.
