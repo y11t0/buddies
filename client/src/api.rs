@@ -21,6 +21,9 @@ pub struct Health {
 pub struct Member {
     pub name: String,
     pub teams: Vec<String>,
+    /// The repos the server is for, by host, owner or name; empty when it is for every repo.
+    #[serde(default)]
+    pub repos: Vec<String>,
 }
 
 /// The files an agent is about to read or edit, and what its session was

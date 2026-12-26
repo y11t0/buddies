@@ -1,4 +1,4 @@
-# The server and its database, reachable from this machine alone. Two lines in a
+# The server and its database, reachable from this machine alone. A few lines in a
 # .env file beside this one serve it to a team over HTTPS: see docs/deploy.md.
 name: buddies
 
@@ -27,6 +27,8 @@ services:
       BUDDIES_DATABASE_URL: postgresql://buddies:buddies@db:5432/buddies
       # The image of 0.1.1 needs to be told; later ones do this by themselves.
       BUDDIES_HOST: 0.0.0.0
+      # The repos it is for, such as github.com/acme; every repo when empty. See docs/deploy.md.
+      BUDDIES_REPOS: ${BUDDIES_REPOS:-}
       # Sign-in with a company account: all four or none. See docs/sign-in.md.
       BUDDIES_URL: ${BUDDIES_URL:-}
       BUDDIES_OIDC_ISSUER: ${BUDDIES_OIDC_ISSUER:-}

@@ -1,8 +1,10 @@
-from typing import Self
+from typing import Annotated, Self
 from urllib.parse import urlsplit
 
 from pydantic import field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+from buddies.core.identity import normalize_scope
 
 
 LOCAL = {("http", "localhost"), ("http", "127.0.0.1")}
@@ -16,6 +18,11 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://buddies:buddies@localhost:5432/buddies"
     host: str = "127.0.0.1"
     port: int = 8090
+
+    # The repos this server keeps memory for, separated by commas: `github.com/acme`
+    # is every repo of that owner. Left out, it is every repo its members work in,
+    # their personal ones too.
+    repos: Annotated[list[str], NoDecode] = []
 
     # Sign-in through the company's identity provider: left out, members use
     # their tokens alone. `url` is the address people's browsers and agents
@@ -41,6 +48,12 @@ class Settings(BaseSettings):
     def _unset_when_empty(cls, value: object) -> object:
         """A compose file passes a variable that is not set as an empty one."""
         return value or None
+
+    @field_validator("repos", mode="before")
+    @classmethod
+    def _repos_by_name(cls, value: str | list[str]) -> list[str]:
+        entries = value.split(",") if isinstance(value, str) else value
+        return [normalize_scope(entry) for entry in entries if entry.strip()]
 
     @field_validator("url")
     @classmethod

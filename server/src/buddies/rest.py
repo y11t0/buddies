@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from buddies.auth import require
-from buddies.core.identity import normalize_remote
+from buddies.core.identity import covered, normalize_remote
 from buddies.core.models import READ, WRITE, NoAccess, NotYourTeam, OwnLesson, Path, TooMany, Unknown
 from buddies.core.text import Line
 from buddies.store import messages, records, work
@@ -37,11 +37,17 @@ class Confirm(BaseModel):
     id: UUID
 
 
-def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
+def register(mcp: FastMCP, pool: AsyncConnectionPool, scope: list[str]) -> None:
+    def named(repo: str) -> str:
+        if not covered(scope, repo):
+            raise HTTPException(403, f"this server is only for: {', '.join(scope)}")
+        return normalize_remote(repo)
+
     @mcp.custom_route("/whoami", methods=["GET"])
     async def whoami(request: Request) -> JSONResponse:
+        """Who the token is for, and the repos the server is for: a client sends nothing about any other."""
         member = require(READ)
-        return JSONResponse({"name": member.name, "teams": member.teams, "scopes": member.scopes})
+        return JSONResponse({"name": member.name, "teams": member.teams, "scopes": member.scopes, "repos": scope})
 
     @mcp.custom_route("/touch", methods=["POST"])
     async def touch(request: Request) -> JSONResponse:
@@ -55,7 +61,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         member = require(READ)
         with _refusals():
             ask = Touch.model_validate_json(await request.body())
-            remote = normalize_remote(ask.repo)
+            remote = named(ask.repo)
             async with pool.connection() as conn:
                 if ask.editing and WRITE in member.scopes:
                     await work.edited(conn, member, remote, ask.branch, ask.files)
@@ -77,7 +83,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         """
         member = require(READ)
         with _refusals():
-            remote = normalize_remote(request.query_params.get("repo", ""))
+            remote = named(request.query_params.get("repo", ""))
             async with pool.connection() as conn:
                 found = await records.triggered(conn, member, remote)
         return JSONResponse({"lessons": _plain(found)})
@@ -86,7 +92,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
     async def working(request: Request) -> JSONResponse:
         member = require(READ)
         with _refusals():
-            remote = normalize_remote(request.query_params.get("repo", ""))
+            remote = named(request.query_params.get("repo", ""))
             async with pool.connection() as conn:
                 found = await work.everyone(conn, member, remote)
         return JSONResponse({"work": _plain(found)})
@@ -96,7 +102,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         """The repo's lessons that are waiting for a member other than their author, for a person to read."""
         member = require(READ)
         with _refusals():
-            remote = normalize_remote(request.query_params.get("repo", ""))
+            remote = named(request.query_params.get("repo", ""))
             async with pool.connection() as conn:
                 found = await records.about(conn, member, remote, None)
         return JSONResponse({"lessons": _plain(found.waiting)})
@@ -106,7 +112,7 @@ def register(mcp: FastMCP, pool: AsyncConnectionPool) -> None:
         """The messages sent to the member in the repo these last days, for a person: looking reads none of them."""
         member = require(READ)
         with _refusals():
-            remote = normalize_remote(request.query_params.get("repo", ""))
+            remote = named(request.query_params.get("repo", ""))
             async with pool.connection() as conn:
                 found = await messages.recent(conn, member, remote)
         return JSONResponse({"messages": _plain(found)})

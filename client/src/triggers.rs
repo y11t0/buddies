@@ -6,34 +6,7 @@
 //! here, and the triggers are looked for on this machine. What an agent runs
 //! and what comes out of it are never sent anywhere.
 
-use std::path::PathBuf;
-use std::time::Duration;
-use std::{fs, io, process};
-
 use crate::api::Lesson;
-use crate::config;
-
-/// The lessons are asked for again after this long, so new ones still arrive.
-const KEPT: Duration = Duration::from_secs(10 * 60);
-
-/// The repo's lessons with triggers as they were last fetched, unless that was too long ago.
-pub fn kept(remote: &str) -> Option<Vec<Lesson>> {
-    let file = file(remote).ok()?;
-    let age = fs::metadata(&file).and_then(|meta| meta.modified()).ok()?;
-    if age.elapsed().ok()? > KEPT {
-        return None;
-    }
-    serde_json::from_str(&fs::read_to_string(file).ok()?).ok()
-}
-
-/// Hooks run side by side, so the file is put in place whole.
-pub fn keep(remote: &str, lessons: &[Lesson]) -> io::Result<()> {
-    let file = file(remote)?;
-    fs::create_dir_all(file.parent().unwrap_or(&file))?;
-    let writing = file.with_extension(process::id().to_string());
-    fs::write(&writing, serde_json::to_string(lessons)?)?;
-    fs::rename(writing, file)
-}
 
 /// The lessons one of whose triggers is in what a command was or printed.
 pub fn among(lessons: Vec<Lesson>, said: &str) -> impl Iterator<Item = Lesson> {
@@ -57,15 +30,6 @@ fn has(plain_text: &str, trigger: &str) -> bool {
 fn plain(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     words.join(" ").to_lowercase()
-}
-
-fn file(remote: &str) -> io::Result<PathBuf> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
-    let name: String = remote
-        .chars()
-        .map(|c| if plain(c) { c } else { '_' })
-        .collect();
-    Ok(config::cache()?.join("triggers").join(name))
 }
 
 #[cfg(test)]

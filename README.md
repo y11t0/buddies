@@ -51,7 +51,9 @@ Your checkout still has those lines.
 
 The hook that does this sends your server the repo's remote, the branch and the
 paths of the files touched. It never sends file contents, prompts, commands or their
-output.
+output. A team's server can be
+[for the team's repos alone](docs/deploy.md#which-repos-it-is-for), and then the hook
+sends nothing about anybody's own projects.
 
 ## Quick start
 

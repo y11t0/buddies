@@ -17,6 +17,7 @@ curl -fsSLO https://raw.githubusercontent.com/y11t0/buddies/main/compose.yaml
 cat > .env <<EOF
 COMPOSE_PROFILES=https
 BUDDIES_DOMAIN=buddies.acme.dev
+BUDDIES_REPOS=github.com/acme
 EOF
 docker compose up -d
 ```
@@ -38,9 +39,38 @@ Only Caddy, which holds the certificate, listens to the outside. The server itse
 is at `127.0.0.1:8090` and the database has no port at all. Everything starts again
 with the machine.
 
+## Which repos it is for
+
+Agents are connected on a developer's machine, not in one repo, so they would also
+tell the server about the projects somebody works on at home. `BUDDIES_REPOS` keeps
+those out. It names what the server is for, separated by commas:
+
+```sh
+BUDDIES_REPOS=github.com/acme,github.com/ada/shop,git.acme.dev
+```
+
+An owner stands for every repo below it, and a host for every repo on it. A repo goes
+by its `origin`, so a fork under somebody's own account is not covered by its
+company's name.
+
+- The hook asks the server what it is for and checks each repo on the developer's
+  machine. About any other repo it sends nothing, not even its name.
+- Agents are told not to use the tools in other repos. If one does anyway, the server
+  turns the call down and keeps nothing of it.
+- `buddies login` and `buddies status` tell each developer what the server is for.
+
+Left out, the server is for every repo its members work in, which is fine for trying
+it and not for a company. A change reaches everybody's machine within ten minutes. It
+deletes nothing: what the server had about other repos stays in the database and is no
+longer given out, apart from
+[lessons wider than a repo](teams.md#lessons-wider-than-a-repo).
+
+Clients up to 0.1.3 do not check for themselves: they still send the repo's name and
+file paths, and the server turns them down.
+
 ## Behind a proxy you already have
 
-Leave the two lines out of `.env` and point the proxy, or a tunnel such as
+Leave the first two lines out of `.env` and point the proxy, or a tunnel such as
 Tailscale's, at `http://127.0.0.1:8090`.
 
 ## On a platform that runs containers
@@ -50,6 +80,7 @@ The image is `ghcr.io/y11t0/buddies-server`, for Intel and ARM. It needs:
 - `BUDDIES_DATABASE_URL`, the address of a Postgres 15 or newer:
   `postgresql://user:password@host:5432/buddies`. Search by meaning also needs the
   pgvector extension there.
+- `BUDDIES_REPOS`, [the repos it is for](#which-repos-it-is-for).
 - Port 8090 published over HTTPS. `BUDDIES_PORT` changes the port.
 - `/health` as the path to check. It answers 200 only when the database does too.
 

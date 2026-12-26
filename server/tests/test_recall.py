@@ -110,7 +110,7 @@ def test_the_client_endpoints_need_a_member_token(http: TestClient) -> None:
 
 
 def test_a_member_is_told_who_they_are_and_given_lessons_about_a_file(http: TestClient, as_ada: dict[str, str]) -> None:
-    assert http.get("/whoami", headers=as_ada).json() == {"name": "ada", "teams": [], "scopes": [READ, WRITE]}
+    assert http.get("/whoami", headers=as_ada).json() == {"name": "ada", "teams": [], "scopes": [READ, WRITE], "repos": []}
     found = http.post("/touch", json={"repo": "git@github.com:acme/shop.git", "files": [HANDLER]}, headers=as_ada).json()
     assert [each["summary"] for each in found["lessons"]] == ["Verify the signature on raw bytes"]
     seen = [found["lessons"][0]["id"]]

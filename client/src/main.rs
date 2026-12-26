@@ -1,7 +1,9 @@
 mod api;
 mod config;
 mod hook;
+mod kept;
 mod repo;
+mod scope;
 mod setup;
 mod signin;
 mod triggers;
@@ -120,8 +122,10 @@ fn login(server: Option<String>, pasted: bool) -> ExitCode {
     match Server::new(&config, TIMEOUT).whoami() {
         Ok(me) => match config.save() {
             Ok(file) => {
+                scope::keep(&config, &me.repos);
                 let message = format!("signed in to {server} as {}", describe(&me));
-                done(&message, &format!("saved in {}", file.display()))
+                let saved = format!("saved in {}", file.display());
+                done(&message, &format!("{saved}\n    {}", limits(&me.repos)))
             }
             Err(error) => fail("could not save the token", &error.to_string()),
         },
@@ -148,7 +152,16 @@ fn status() -> ExitCode {
         return done(&up, "You are not signed in. Run: buddies login");
     }
     match server.whoami() {
-        Ok(me) => done(&up, &format!("signed in as {}", describe(&me))),
+        Ok(me) => {
+            scope::keep(&config, &me.repos);
+            let mut said = format!("signed in as {}\n    {}", describe(&me), limits(&me.repos));
+            if let Ok(repo) = Repo::around(Path::new("."))
+                && !scope::covers(&me.repos, &repo.remote)
+            {
+                said += "\n    The repo you are in is not one of them.";
+            }
+            done(&up, &said)
+        }
         Err(_) => {
             print!("{}", ui::ok(&up));
             fail("the saved token was not accepted", "Run: buddies login")
@@ -275,14 +288,21 @@ fn confirm(id: &str) -> ExitCode {
     }
 }
 
-/// The repo around the current folder, and the saved configuration.
+/// The repo around the current folder, if the server is for it, and the saved configuration.
 fn here() -> Result<(Repo, Config), ExitCode> {
-    match Repo::around(Path::new(".")) {
-        Ok(repo) => Ok((repo, Config::load())),
-        Err(error) => Err(fail(
-            "this is not a git repo with an origin",
-            &error.to_string(),
-        )),
+    let repo = Repo::around(Path::new(".")).map_err(|error| {
+        let why = error.to_string();
+        fail("this is not a git repo with an origin", &why)
+    })?;
+    let config = Config::load();
+    let repos = match Server::new(&config, TIMEOUT).whoami() {
+        Ok(me) => me.repos,
+        Err(error) => return Err(refused(&config, error)),
+    };
+    scope::keep(&config, &repos);
+    match scope::covers(&repos, &repo.remote) {
+        true => Ok((repo, config)),
+        false => Err(fail("the server is not for this repo", &limits(&repos))),
     }
 }
 
@@ -369,6 +389,19 @@ fn read_token() -> io::Result<String> {
         line
     };
     Ok(token.trim().to_string())
+}
+
+/// Which repos the agents tell the server about, for the person whose repos they are.
+fn limits(repos: &[String]) -> String {
+    match repos {
+        [] => "It is for every repo you work in, your personal ones too. BUDDIES_REPOS on the \
+               server limits it."
+            .to_string(),
+        repos => format!(
+            "It is only for {}: nothing is sent about any other repo.",
+            repos.join(", ")
+        ),
+    }
 }
 
 fn describe(member: &api::Member) -> String {

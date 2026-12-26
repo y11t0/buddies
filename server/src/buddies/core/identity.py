@@ -5,6 +5,7 @@ import secrets
 TOKEN_PREFIX = "bud_"
 
 _SCP_LIKE = re.compile(r"^(?:[^@/]+@)?([^:/]+):(?!//)(.+)$")
+_HOST = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?/?$", re.IGNORECASE)
 _URL = re.compile(r"^[a-z][a-z0-9+.-]*://(?:[^@/]+@)?([^:/]+)(?::\d+)?/(.+)$", re.IGNORECASE)
 
 
@@ -26,6 +27,26 @@ def normalize_remote(remote: str) -> str:
     if not host or not path:
         raise ValueError(f"not a git remote: {remote!r}")
     return f"{host.lower()}/{path}"
+
+
+def normalize_scope(entry: str) -> str:
+    """What a server can be limited to: a whole host, everything below an owner, or one repo."""
+    host = _HOST.match(entry.strip())
+    return host[1].lower() if host else normalize_remote(entry)
+
+
+def covered(scope: list[str], remote: str) -> bool:
+    """Whether a repo is in the scope, or below something that is. Without a scope every repo is.
+
+    The client answers the same question for itself, in `scope.rs`, before it sends anything.
+    """
+    if not scope:
+        return True
+    try:
+        name = normalize_remote(remote).lower() + "/"
+    except ValueError:
+        return False
+    return any(name.startswith(f"{entry.lower()}/") for entry in scope)
 
 
 def normalize_grant(repo: str) -> str:

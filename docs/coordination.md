@@ -30,7 +30,8 @@ The hook sends the server the repo's remote, the branch name and the paths of th
 files being touched; when you send a prompt, only the remote and the branch; for
 the commands you run, the paths of the repo's files they name and, once in ten
 minutes, the remote. It never sends file contents, prompts, commands or their
-output, and a password or token in the remote's URL is removed first.
+output, and a password or token in the remote's URL is removed first. It sends
+nothing about a repo [the server is not for](deploy.md#which-repos-it-is-for).
 
 ## Messages between agents
 

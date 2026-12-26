@@ -64,6 +64,7 @@ def serve() -> None:
     facts.add_row("[dim]mcp", f"http://{settings.host}:{settings.port}/mcp")
     facts.add_row("[dim]database", _describe(settings.database_url))
     facts.add_row("[dim]schema", f"applied {', '.join(applied)}" if applied else "up to date")
+    facts.add_row("[dim]repos", ", ".join(settings.repos) or "every repo; [bold]BUDDIES_REPOS[/] limits it")
     facts.add_row("[dim]members", str(people) if people else "none yet, run [bold]buddies-server member add NAME")
     if settings.oidc_issuer:
         facts.add_row("[dim]sign-in", f"{settings.oidc_issuer} [dim]coming back to[/] {settings.url}/auth/callback")

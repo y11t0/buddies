@@ -35,6 +35,9 @@ curl -fsSL https://raw.githubusercontent.com/y11t0/buddies/main/install.sh | sh
 buddies login
 ```
 
+`login` also says which repos the server is for. This one is for every repo you work
+in; [a team's server](deploy.md#which-repos-it-is-for) can be for the team's alone.
+
 The script puts the client built for your machine in `~/.local/bin`: there is
 one for macOS and one for Linux, on Intel and on ARM. Anywhere else, or to build
 it yourself, `cargo install --path client` from a clone does the same with Rust.

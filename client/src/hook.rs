@@ -7,7 +7,8 @@
 //! agent adds to the model's context. An edit is also reported, so that the
 //! others can be told in turn. A session is told each thing once. Nothing here
 //! may get in the agent's way: every failure ends quietly, with exit code 0.
-//! The prompt itself is never read.
+//! The prompt itself is never read. About a repo the server is not for, nothing
+//! is sent at all.
 //!
 //! A command, and what it printed, are looked through for the
 //! triggers of the repo's lessons, here on this machine: neither is sent to
@@ -45,8 +46,8 @@ use serde_json::{Value, json};
 use crate::api::{Cite, Lesson, Message, Server, Told, Touch, Work};
 use crate::config::{self, Config};
 use crate::repo::Repo;
-use crate::triggers;
 use crate::ui::ago;
+use crate::{kept, scope, triggers};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 /// A file is asked about again after this long, so lessons recorded meanwhile still arrive.
@@ -231,11 +232,16 @@ fn deliver() -> Result<(), Failure> {
     if config.token.is_none() {
         return Ok(());
     }
-    let repo = || Repo::around(cwd);
-    let session = || Session::open(dialect, id);
+    let touched = touched(&event, dialect, cwd);
+    if about == About::Files && touched.is_empty() {
+        return Ok(());
+    }
+    let (repo, mut session) = (Repo::around(cwd)?, Session::open(dialect, id)?);
+    if !is_covered(&repo, &mut session, &config)? {
+        return Ok(());
+    }
     let found = match about {
         About::Command => {
-            let (repo, mut session) = (repo()?, session()?);
             let began = session.began(&event)?;
             let fixed = match event.worked() {
                 Some(true) => learned(event.command(), &mut session)?,
@@ -253,19 +259,29 @@ fn deliver() -> Result<(), Failure> {
             let said: Vec<String> = [by_text, by_file, fixed].into_iter().flatten().collect();
             (!said.is_empty()).then(|| said.join("\n"))
         }
-        About::Files => match touched(&event, dialect, cwd) {
-            touched if touched.is_empty() => None,
-            touched => {
-                let editing = EDITING.contains(&event.tool_name.as_str());
-                about_files(&touched, editing, cwd, &repo()?, &mut session()?, &config)?
-            }
-        },
-        About::Turn => about_files(&[], false, cwd, &repo()?, &mut session()?, &config)?,
+        About::Files => {
+            let editing = EDITING.contains(&event.tool_name.as_str());
+            about_files(&touched, editing, cwd, &repo, &mut session, &config)?
+        }
+        About::Turn => about_files(&[], false, cwd, &repo, &mut session, &config)?,
     };
     if let Some(text) = found {
         println!("{}", dialect.say(&event.hook_event_name, &text));
     }
     Ok(())
+}
+
+/// Whether the server is for this repo. When it is not, or it has never said
+/// what it is for, it is told nothing, not even the repo's name.
+fn is_covered(repo: &Repo, session: &mut Session, config: &Config) -> Result<bool, Failure> {
+    let server = Server::new(config, TIMEOUT);
+    match scope::of(config, &server, session.is_backing_off()) {
+        Ok(scope) => Ok(scope.is_some_and(|scope| scope::covers(&scope, &repo.remote))),
+        Err(error) => {
+            session.note_failure()?;
+            Err(error.into())
+        }
+    }
 }
 
 /// What the server has about the files a tool reads or edits, or with no file,
@@ -318,12 +334,13 @@ fn about_command(
     session: &mut Session,
     config: &Config,
 ) -> Result<Option<String>, Failure> {
-    let kept = match triggers::kept(&repo.remote) {
-        Some(kept) => kept,
+    let kept = kept::get::<Vec<Lesson>>("triggers", &repo.remote).filter(|kept| kept.fresh);
+    let known = match kept {
+        Some(kept) => kept.value,
         None if session.is_backing_off() => return Ok(None),
         None => match Server::new(config, TIMEOUT).triggered(&repo.remote) {
             Ok(fetched) => {
-                triggers::keep(&repo.remote, &fetched)?;
+                kept::put("triggers", &repo.remote, &fetched)?;
                 fetched
             }
             Err(error) => {
@@ -332,7 +349,7 @@ fn about_command(
             }
         },
     };
-    let new = triggers::among(kept, said).filter(|lesson| !session.seen.contains(&lesson.id));
+    let new = triggers::among(known, said).filter(|lesson| !session.seen.contains(&lesson.id));
     let given: Vec<Lesson> = new.take(GIVEN).collect();
     let seen = given.iter().map(|lesson| format!("seen {}\n", lesson.id));
     session.append(seen.collect())?;

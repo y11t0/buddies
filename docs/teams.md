@@ -18,6 +18,9 @@ buddies-server team grant mobile github.com/acme-mobile/
 The last line gives `mobile` every repo below that owner. `buddies-server team
 --help` lists the rest.
 
+Teams divide the repos the server is for. To keep other repos out of it, such as the
+members' personal ones, see [which repos it is for](deploy.md#which-repos-it-is-for).
+
 ## Lessons wider than a repo
 
 Most lessons are about one repo. When a lesson holds beyond the repo it was learned
