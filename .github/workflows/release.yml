@@ -114,7 +114,7 @@ jobs:
       - name: Publish it, with the commits since the release before as its notes
         run: |
           before="$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)"
-          git log --reverse --invert-grep --grep='^Release [0-9]' --format='- %s' ${before:+"$before.."}"$GITHUB_REF_NAME" > notes.md
+          git log --reverse --no-merges --invert-grep --grep='^Release [0-9]' --format='- %s' ${before:+"$before.."}"$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" buddies-*.tar.gz sha256sums.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
