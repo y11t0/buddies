@@ -18,6 +18,9 @@ uv run pytest
 uv run buddies-server serve
 
 cd ../client
+cargo clippy --all-targets
+cargo test
+node --test tests/omp.test.js
 cargo run -- status
 ```
 
