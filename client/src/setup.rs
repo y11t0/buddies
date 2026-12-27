@@ -34,7 +34,7 @@ pub struct Outcome {
 type Registration = (&'static str, &'static [&'static str], Vec<String>);
 
 /// The module that runs the hook in omp.
-const OMP: &str = include_str!("omp.js");
+const OMP: &str = include_str!("setup/omp.js");
 
 pub fn run(agent: Agent, server: &str) -> Result<Outcome, Box<dyn Error>> {
     let buddies = env::current_exe()?.display().to_string();

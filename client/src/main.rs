@@ -6,7 +6,6 @@ mod repo;
 mod scope;
 mod setup;
 mod signin;
-mod triggers;
 mod ui;
 
 use std::io::{self, BufRead, IsTerminal};
