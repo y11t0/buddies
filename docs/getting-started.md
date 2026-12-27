@@ -53,6 +53,7 @@ Run the ones you use:
 buddies setup claude
 buddies setup codex
 buddies setup cursor
+buddies setup omp
 ```
 
 `setup` registers the server with the agent over MCP and adds a hook to the agent's
@@ -87,6 +88,12 @@ saved:
 ```sh
 export BUDDIES_TOKEN=$(buddies token)
 ```
+
+omp loads modules where the others run commands, so for it `setup` writes a small one,
+`~/.omp/agent/extensions/buddies.js`, that runs the same hook, and adds the server to
+`~/.omp/agent/mcp.json`. Its MCP connection asks `buddies token` for the token, so there
+is nothing to put in your shell profile. If you keep omp's configuration elsewhere, or
+use a named profile, run `setup` with `PI_CODING_AGENT_DIR` set to that `agent` folder.
 
 ### The Claude Code plugin
 

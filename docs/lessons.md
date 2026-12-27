@@ -7,7 +7,7 @@ names the one it replaces, and the replaced one stops being returned.
 
 ## How a lesson gets written
 
-Agents call `remember` on their own when they think of it. In Claude Code the hook
+Agents call `remember` on their own when they think of it. In Claude Code and omp the hook
 also reminds them: when a command works that failed earlier in the session, the
 agent is asked, once in a session, whether what was in the way would stop a teammate
 too. A typo or a half-finished change is not a lesson, and the agent is told so.
@@ -65,6 +65,10 @@ The agents differ in what their hooks allow:
   a command printed is looked through only when it failed, and its agent is not
   reminded to write a lesson. This follows Cursor's hook documentation and has not
   been tried in Cursor itself yet.
+- omp also adds what a hook says after a tool has run: a lesson arrives with the file
+  that was read or edited, or with what the command printed. A script in its `eval` tool
+  counts as a command: the files it names are found, and those it uses through omp's own
+  `read` and `write`. One it opens by itself under a name it puts together is missed.
 - Other MCP clients can use the tools; hook delivery for them is not there yet.
 
 ## When a lesson goes out of date

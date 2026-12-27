@@ -75,7 +75,7 @@ and connect the agents you use:
 ```sh
 curl -fsSL https://buddies.y11t0.me/install.sh | sh
 buddies login            # --server URL when the server is on another machine
-buddies setup claude     # or codex, or cursor
+buddies setup claude     # or codex, cursor, or omp
 ```
 
 This server answers on its own machine alone.
@@ -102,9 +102,9 @@ Claude Code plugin, and other MCP clients.
 ## Status
 
 Early development. Claude Code is the agent it has been used with, and the hook and
-the tools have been tried in Codex. The hook for Cursor follows its documentation and
-has not been tried there yet, and sign-in has not been run against a real identity
-provider.
+the tools have been tried in Codex and omp. The hook for Cursor follows its
+documentation and has not been tried there yet, and sign-in has not been run against a
+real identity provider.
 
 ## License
 

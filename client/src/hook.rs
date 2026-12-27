@@ -20,7 +20,9 @@
 //!
 //! Claude Code and Codex run it before a tool, and when the user sends a
 //! prompt. Cursor takes what a hook says only after a tool has run and when a
-//! session starts, so there it runs then.
+//! session starts, so there it runs then. omp runs no commands for its events;
+//! `omp.js`, which `buddies setup omp` gives it, runs this after a tool and when
+//! the user sends a prompt.
 //!
 //! What ends up in the model's context was not asked for by the model.
 //! Decisions, active claim summaries, and incoming messages arrive directly so
@@ -57,8 +59,9 @@ const BACKOFF: u64 = 2 * 60;
 const KEEP_SESSIONS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// The server takes no more ids than this in a list; a longer session sends its latest.
 const IDS_SENT: usize = 500;
-/// The tools that change the files they name. Cursor calls every edit `Write`.
-const EDITING: [&str; 3] = ["Edit", "Write", "apply_patch"];
+/// The tools that change the files they name. Cursor calls every edit `Write`;
+/// the names in lower case are omp's.
+const EDITING: [&str; 5] = ["Edit", "Write", "apply_patch", "edit", "write"];
 /// How many lessons a command brings at most.
 const GIVEN: usize = 3;
 const ABOUT_FILES: &str = "about the files you are working on";
@@ -113,7 +116,7 @@ struct Event {
     error: Value,
     /// Whether the user stopped the command, from Claude Code.
     is_interrupt: Option<bool>,
-    /// What a command printed, from Codex as text and from Claude Code by its parts.
+    /// What a command printed, from Codex and omp as text and from Claude Code by its parts.
     #[serde(default)]
     tool_response: Value,
     /// What became of a command, from Cursor: JSON in a string.
@@ -122,6 +125,13 @@ struct Event {
     /// Why a command failed, from Cursor.
     #[serde(default)]
     error_message: Value,
+    /// What omp keeps about a tool's result besides its text: the files it was
+    /// about, and how a command ended.
+    #[serde(default)]
+    details: Value,
+    /// Whether a tool failed, from omp.
+    #[serde(default)]
+    is_error: bool,
 }
 
 /// The agents differ in when they run a hook and in how they take what it says.
@@ -131,6 +141,8 @@ enum Dialect {
     Claude,
     /// Cursor: after a tool has run, and when a session starts.
     Cursor,
+    /// omp: after a tool has run, and when the user sends a prompt.
+    Omp,
 }
 
 /// What an event is about.
@@ -159,6 +171,10 @@ impl Event {
             "postToolUse" => (Dialect::Cursor, tool("Shell", Some(About::Files))),
             "postToolUseFailure" => (Dialect::Cursor, tool("Shell", None)),
             "sessionStart" => (Dialect::Cursor, Some(About::Turn)),
+            // A script of omp's `eval` is looked through like a command.
+            "tool_result" if self.tool_name == "eval" => (Dialect::Omp, Some(About::Command)),
+            "tool_result" => (Dialect::Omp, tool("bash", Some(About::Files))),
+            "before_agent_start" => (Dialect::Omp, Some(About::Turn)),
             _ => return None,
         };
         Some((dialect, about?))
@@ -171,7 +187,7 @@ impl Event {
         let command = self.command();
         let printed = match self.hook_event_name.as_str() {
             "PostToolUseFailure" => self.error.as_str().map(String::from),
-            "PostToolUse" => Some(printed(&self.tool_response)),
+            "PostToolUse" | "tool_result" => Some(printed(&self.tool_response)),
             "postToolUseFailure" => self.error_message.as_str().map(String::from),
             "postToolUse" => self.tool_output.as_str().map(printed_on_failure),
             _ => None,
@@ -180,19 +196,57 @@ impl Event {
     }
 
     fn command(&self) -> &str {
-        self.tool_input["command"].as_str().unwrap_or_default()
+        let script = self.tool_input["code"].as_str();
+        let command = self.tool_input["command"].as_str();
+        command.or(script).unwrap_or_default()
+    }
+
+    /// The parts of a script that omp ran, each with how long it took and what it did.
+    fn cells(&self) -> impl Iterator<Item = &Value> {
+        self.details["cells"].as_array().into_iter().flatten()
+    }
+
+    /// The files a command names, and those omp saw a script read or write,
+    /// whose names the script may have put together.
+    fn named(&self, cwd: &Path) -> Vec<PathBuf> {
+        let mut files = named(self.command(), cwd);
+        let done = self
+            .cells()
+            .filter_map(|cell| cell["statusEvents"].as_array());
+        let paths = done.flatten().filter_map(|did| did["path"].as_str());
+        for file in paths.map(|path| cwd.join(path)) {
+            if files.len() < FILES_NAMED && !files.contains(&file) && file.is_file() {
+                files.push(file);
+            }
+        }
+        files
     }
 
     /// Whether a command worked, where the agent says so. Claude Code runs one
     /// hook after a command that worked and another after one that failed.
     /// Codex runs the first after either, and passes no more than plain text.
+    /// omp gives the exit code of one that failed, and none if it was stopped.
+    /// A script is not asked about: it is seldom run again as it was.
     fn worked(&self) -> Option<bool> {
         let in_background = self.tool_input["run_in_background"] == true;
         match self.hook_event_name.as_str() {
             "PostToolUse" if self.tool_response.is_object() && !in_background => Some(true),
             "PostToolUseFailure" if self.is_interrupt != Some(true) => Some(false),
+            "tool_result" if self.tool_name == "eval" => None,
+            "tool_result" if self.is_error => self.details["exitCode"].is_i64().then_some(false),
+            "tool_result" => {
+                let going_on = ["async", "backgroundJobs"].map(|key| !self.details[key].is_null());
+                (!going_on.contains(&true)).then_some(true)
+            }
             _ => None,
         }
+    }
+
+    /// How many milliseconds a command took, where the agent says so.
+    fn took(&self) -> Option<f64> {
+        let script = self.cells().filter_map(|cell| cell["durationMs"].as_f64());
+        let command = self.duration.or(self.details["wallTimeMs"].as_f64());
+        command.or_else(|| script.reduce(|all, cell| all + cell))
     }
 
     fn folder(&self) -> Option<&PathBuf> {
@@ -213,7 +267,7 @@ impl Dialect {
                 let output = json!({"hookEventName": event, "additionalContext": text});
                 json!({ "hookSpecificOutput": output })
             }
-            Dialect::Cursor => json!({ "additional_context": text }),
+            Dialect::Cursor | Dialect::Omp => json!({ "additional_context": text }),
         }
     }
 }
@@ -254,7 +308,7 @@ fn deliver() -> Result<(), Failure> {
                 None => None,
             };
             let by_text = about_command(&event.said(), &repo, &mut session, &config)?;
-            let named = named(event.command(), cwd);
+            let named = event.named(cwd);
             let written = changed_since(began, &named);
             let by_file = match (written.is_empty(), named.is_empty()) {
                 (false, _) => about_files(&written, true, cwd, &repo, &mut session, &config)?,
@@ -382,7 +436,7 @@ fn learned(line: &str, session: &mut Session) -> io::Result<Option<String>> {
     Ok(Some(REMINDER.to_string()))
 }
 
-/// What a command printed: Codex passes it as text, Claude Code as the text of each stream.
+/// What a command printed: Codex and omp pass it as text, Claude Code as the text of each stream.
 fn printed(response: &Value) -> String {
     let streams = [response, &response["stdout"], &response["stderr"]];
     let texts: Vec<&str> = streams.into_iter().filter_map(Value::as_str).collect();
@@ -403,10 +457,13 @@ fn printed_on_failure(result: &str) -> String {
 }
 
 /// The files a tool call is about: the files named in the patch for Codex's
-/// `apply_patch`, otherwise the one file a file tool names.
+/// `apply_patch`, those omp says a tool was about, otherwise the one file a
+/// file tool names.
 fn touched(event: &Event, dialect: Dialect, cwd: &Path) -> Vec<PathBuf> {
     let input = &event.tool_input;
-    if event.tool_name == "apply_patch" {
+    if dialect == Dialect::Omp {
+        touched_in_omp(&event.tool_name, &event.details)
+    } else if event.tool_name == "apply_patch" {
         let patch = input["command"].as_str().unwrap_or_default();
         let named = patch
             .lines()
@@ -425,6 +482,31 @@ fn touched(event: &Event, dialect: Dialect, cwd: &Path) -> Vec<PathBuf> {
         paths.filter(|file| cwd.join(file).is_file()).collect()
     } else {
         Vec::new()
+    }
+}
+
+/// The files a tool of omp was about. Its input may name a file with a range of
+/// lines, or several files in a patch of one of many forms, so they are taken
+/// from the result, which has them resolved. A call that failed has none.
+fn touched_in_omp(tool: &str, details: &Value) -> Vec<PathBuf> {
+    let path = |value: &Value| value.as_str().map(PathBuf::from);
+    match tool {
+        // It also reads folders and web pages.
+        "read" => {
+            let source = &details["meta"]["source"];
+            let file = path(&source["value"]).filter(|_| source["type"] == "path");
+            file.filter(|file| file.is_file()).into_iter().collect()
+        }
+        "write" => path(&details["resolvedPath"]).into_iter().collect(),
+        "edit" => {
+            let several = details["perFileResults"].as_array();
+            let results = several.map_or(std::slice::from_ref(details), Vec::as_slice);
+            let changed = results.iter().filter(|result| result["isError"] != true);
+            // A file that was moved has the path it had as well.
+            let paths = changed.flat_map(|result| [&result["sourcePath"], &result["path"]]);
+            paths.filter_map(path).collect()
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -663,6 +745,7 @@ impl Session {
         let file = folder.join(match dialect {
             Dialect::Claude => name,
             Dialect::Cursor => format!("cursor-{name}"),
+            Dialect::Omp => format!("omp-{name}"),
         });
         if !file.exists() {
             forget_old_sessions(&folder);
@@ -722,10 +805,10 @@ impl Session {
     }
 
     /// When the command of this event began, once it has ended. Claude Code and
-    /// Codex run the hook before it too, and the time is kept then; Cursor says
-    /// how long it took.
+    /// Codex run the hook before it too, and the time is kept then; Cursor and
+    /// omp say how long it took.
     fn began(&mut self, event: &Event) -> io::Result<Option<u64>> {
-        if let Some(took) = event.duration {
+        if let Some(took) = event.took() {
             return Ok(Some(now().saturating_sub((took / 1000.0).ceil() as u64)));
         }
         let Some(id) = &event.tool_use_id else {
@@ -1075,6 +1158,95 @@ mod tests {
             command("postToolUseFailure", "Read", json!({})).kind(),
             None
         );
+    }
+
+    /// A tool's result as `omp.js` passes it on.
+    fn omp(tool: &str, is_error: bool, details: Value) -> Event {
+        let event = json!({
+            "hook_event_name": "tool_result", "session_id": "o1", "cwd": "/work/shop",
+            "tool_name": tool, "tool_input": {"command": "npm test", "path": "src/pay.ts:5-10"},
+            "tool_response": "1 failed", "details": details, "is_error": is_error,
+        });
+        serde_json::from_value(event).unwrap()
+    }
+
+    #[test]
+    fn omp_says_which_files_a_tool_was_about() {
+        let root = std::env::temp_dir().join(format!("buddies-omp-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let pay = root.join("pay.ts");
+        fs::write(&pay, "").unwrap();
+        let read = |kind: &str, of: &Path| {
+            let source = json!({"type": kind, "value": of});
+            files(&omp("read", false, json!({"meta": {"source": source}})))
+        };
+        assert_eq!(read("path", &pay), std::slice::from_ref(&pay));
+        assert!(read("path", &root).is_empty());
+        assert!(read("url", &pay).is_empty());
+        fs::remove_dir_all(&root).ok();
+
+        let wrote = omp("write", false, json!({"resolvedPath": "/work/shop/new.ts"}));
+        assert_eq!(wrote.kind(), Some((Dialect::Omp, About::Files)));
+        assert_eq!(files(&wrote), [PathBuf::from("/work/shop/new.ts")]);
+        let edited =
+            json!({"diff": "", "path": "/work/shop/b.ts", "sourcePath": "/work/shop/a.ts"});
+        assert_eq!(
+            files(&omp("edit", false, edited)),
+            ["/work/shop/a.ts", "/work/shop/b.ts"].map(PathBuf::from)
+        );
+        // Of several files some may have been changed though the call failed.
+        let several = json!({"perFileResults": [
+            {"path": "/work/shop/a.ts"},
+            {"path": "/work/shop/b.ts", "isError": true},
+        ]});
+        assert_eq!(
+            files(&omp("edit", true, several)),
+            [PathBuf::from("/work/shop/a.ts")]
+        );
+        assert!(files(&omp("edit", true, json!({"errorKind": "no_match"}))).is_empty());
+        assert!(files(&omp("read", true, Value::Null)).is_empty());
+    }
+
+    #[test]
+    fn omp_says_how_a_command_ended() {
+        let failed = omp("bash", true, json!({"exitCode": 1, "wallTimeMs": 71.8}));
+        assert_eq!(failed.kind(), Some((Dialect::Omp, About::Command)));
+        assert_eq!(failed.said(), "npm test\n1 failed");
+        assert_eq!(failed.worked(), Some(false));
+        assert_eq!(failed.took(), Some(71.8));
+
+        let ended = |is_error, details| omp("bash", is_error, details).worked();
+        assert_eq!(ended(false, json!({"wallTimeMs": 3.0})), Some(true));
+        assert_eq!(ended(true, json!({"timedOut": true})), None);
+        // In the background it has only been started.
+        assert_eq!(ended(false, json!({"async": {"state": "running"}})), None);
+        assert_eq!(ended(false, json!({"backgroundJobs": [{"id": "s"}]})), None);
+    }
+
+    #[test]
+    fn a_script_in_omp_is_about_the_files_it_names_and_those_it_was_seen_to_use() {
+        let root = std::env::temp_dir().join(format!("buddies-eval-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        for file in ["raw.ts", "built.ts", "both.ts"] {
+            fs::write(root.join(file), "").unwrap();
+        }
+        let did = json!([
+            {"op": "write", "path": root.join("built.ts")},
+            {"op": "read", "path": "both.ts"},
+            {"op": "read", "path": "gone.ts"},
+            {"op": "run", "cmd": "ls"},
+        ]);
+        let cells = json!([{"durationMs": 900, "statusEvents": did}, {"durationMs": 600}]);
+        let mut script = omp("eval", false, json!({"cells": cells}));
+        script.tool_input =
+            json!({"code": "await Bun.write('raw.ts', x); read('both.ts'); write(name, y)"});
+
+        assert_eq!(script.kind(), Some((Dialect::Omp, About::Command)));
+        let files = ["raw.ts", "both.ts", "built.ts"].map(|file| root.join(file));
+        assert_eq!(script.named(&root), files);
+        assert_eq!(script.took(), Some(1500.0));
+        assert_eq!(script.worked(), None);
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]
