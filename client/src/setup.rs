@@ -19,6 +19,8 @@ pub enum Agent {
     Codex,
     /// Cursor
     Cursor,
+    /// omp (oh-my-pi)
+    Omp,
 }
 
 pub struct Outcome {
@@ -31,11 +33,17 @@ pub struct Outcome {
 
 type Registration = (&'static str, &'static [&'static str], Vec<String>);
 
+/// The module that runs the hook in omp.
+const OMP: &str = include_str!("omp.js");
+
 pub fn run(agent: Agent, server: &str) -> Result<Outcome, Box<dyn Error>> {
     let buddies = env::current_exe()?.display().to_string();
     let folder = agent.folder()?;
     let hooks = folder.join(agent.hooks_file());
-    add_hooks(&hooks, agent, &format!("\"{buddies}\" hook"))?;
+    match agent {
+        Agent::Omp => add_module(&hooks, &buddies)?,
+        _ => add_hooks(&hooks, agent, &format!("\"{buddies}\" hook"))?,
+    }
 
     let url = format!("{server}/mcp");
     let registered = match agent.register(&url, &buddies) {
@@ -48,8 +56,9 @@ pub fn run(agent: Agent, server: &str) -> Result<Outcome, Box<dyn Error>> {
                 false => Err(format!("Run: {program} {}", typed.join(" "))),
             }
         }
-        // Cursor has no command for it: the server goes in its `mcp.json`.
-        None => add_server(&folder.join("mcp.json"), &url).map_err(|error| error.to_string()),
+        // Cursor and omp have no command for it: the server goes in their `mcp.json`.
+        None => add_server(&folder.join("mcp.json"), agent.server(&url, &buddies))
+            .map_err(|error| error.to_string()),
     };
     Ok(Outcome {
         hooks,
@@ -65,6 +74,7 @@ impl Agent {
             Agent::Claude => (Some("CLAUDE_CONFIG_DIR"), ".claude"),
             Agent::Codex => (Some("CODEX_HOME"), ".codex"),
             Agent::Cursor => (None, ".cursor"),
+            Agent::Omp => (Some("PI_CODING_AGENT_DIR"), ".omp/agent"),
         };
         match variable.and_then(env::var_os) {
             Some(custom) => Ok(PathBuf::from(custom)),
@@ -76,6 +86,7 @@ impl Agent {
         match self {
             Agent::Claude => "settings.json",
             Agent::Codex | Agent::Cursor => "hooks.json",
+            Agent::Omp => "extensions/buddies.js",
         }
     }
 
@@ -84,7 +95,8 @@ impl Agent {
     /// Codex share a shape and take what a hook says before a tool runs; Cursor
     /// has its own shape and takes it only after one, and at the start of a
     /// session. Claude Code and Cursor run a hook of its own after a command
-    /// that failed; Codex has one hook for after any command.
+    /// that failed; Codex has one hook for after any command. omp runs a module
+    /// of ours in place of commands, and that names its events itself.
     fn hooks(self, command: &str) -> Vec<(&'static str, Value)> {
         let hook = json!({"type": "command", "command": command, "timeout": 5});
         let around = |tools: &str| json!({"matcher": tools, "hooks": [hook]});
@@ -106,7 +118,23 @@ impl Agent {
                 ("postToolUseFailure", after("Shell")),
                 ("sessionStart", json!({"command": command, "timeout": 5})),
             ],
+            Agent::Omp => vec![],
         }
+    }
+
+    /// The MCP server as an entry of the agent's `mcp.json`. The file is not
+    /// private, so the token stays out of it: Cursor reads it from the
+    /// environment, and omp asks `buddies token` for it.
+    fn server(self, url: &str, buddies: &str) -> Value {
+        let bearer = match self {
+            Agent::Omp => format!("!printf 'Bearer %s' \"$(\"{buddies}\" token)\""),
+            _ => "Bearer ${env:BUDDIES_TOKEN}".to_string(),
+        };
+        let mut entry = json!({"url": url, "headers": {"Authorization": bearer}});
+        if matches!(self, Agent::Omp) {
+            entry["type"] = json!("http");
+        }
+        entry
     }
 
     /// The agent's program with what it takes to drop an earlier registration
@@ -136,7 +164,7 @@ impl Agent {
                 let remove = &["mcp", "remove", "buddies"];
                 Some(("codex", remove, add.map(String::from).to_vec()))
             }
-            Agent::Cursor => None,
+            Agent::Cursor | Agent::Omp => None,
         }
     }
 
@@ -153,8 +181,17 @@ impl Agent {
                  Its MCP connection reads your token from BUDDIES_TOKEN: put this in your shell profile.\n    \
                  export BUDDIES_TOKEN=$(buddies token)"
             }
+            Agent::Omp => "Start a new omp session to pick it up.",
         }
     }
+}
+
+/// Write the module omp loads, with the path of this program in it.
+fn add_module(file: &Path, buddies: &str) -> io::Result<()> {
+    let ours = format!("const BUDDIES = {};", json!(buddies));
+    let module = OMP.replacen("const BUDDIES = \"buddies\";", &ours, 1);
+    fs::create_dir_all(file.parent().unwrap_or(file))?;
+    fs::write(file, module)
 }
 
 /// Add our hooks to the agent's file, replacing earlier ones of ours and
@@ -178,14 +215,12 @@ fn add_hooks(file: &Path, agent: Agent, command: &str) -> Result<(), Box<dyn Err
     write(file, &settings)
 }
 
-/// Add the server to Cursor's `mcp.json`, next to any others. The file is not
-/// private, so the token stays out of it: Cursor reads it from the environment.
-fn add_server(file: &Path, url: &str) -> Result<(), Box<dyn Error>> {
+/// Add the server to an agent's `mcp.json`, next to any others.
+fn add_server(file: &Path, server: Value) -> Result<(), Box<dyn Error>> {
     let mut settings = read(file)?;
     let unknown = || format!("{} has servers in a shape we do not know", file.display());
     let servers = object(&mut settings, "mcpServers").ok_or_else(unknown)?;
-    let headers = json!({"Authorization": "Bearer ${env:BUDDIES_TOKEN}"});
-    servers["buddies"] = json!({"url": url, "headers": headers});
+    servers["buddies"] = server;
     write(file, &settings)
 }
 
@@ -295,7 +330,8 @@ mod tests {
 
         for _ in 0..2 {
             add_hooks(&hooks, Agent::Cursor, "\"/usr/bin/buddies\" hook").unwrap();
-            add_server(&servers, "http://127.0.0.1:8090/mcp").unwrap();
+            let server = Agent::Cursor.server("http://127.0.0.1:8090/mcp", "/usr/bin/buddies");
+            add_server(&servers, server).unwrap();
         }
 
         let after: Value = serde_json::from_str(&fs::read_to_string(&hooks).unwrap()).unwrap();
@@ -315,6 +351,26 @@ mod tests {
             json!({"mcpServers": {"db": {"command": "npx"}, "buddies": buddies}})
         );
         fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn omp_gets_a_module_that_runs_this_program_and_the_server_without_the_token() {
+        let folder = env::temp_dir().join(format!("buddies-omp-setup-{}", std::process::id()));
+        let file = folder.join(Agent::Omp.hooks_file());
+        for path in ["/old/buddies", "/my \"own\"/buddies"] {
+            add_module(&file, path).unwrap();
+        }
+        let module = fs::read_to_string(&file).unwrap();
+        assert!(module.contains("\nconst BUDDIES = \"/my \\\"own\\\"/buddies\";\n"));
+        assert_eq!(module.matches("const BUDDIES").count(), 1);
+        fs::remove_dir_all(&folder).ok();
+
+        let bearer = "!printf 'Bearer %s' \"$(\"/usr/bin/buddies\" token)\"";
+        assert_eq!(
+            Agent::Omp.server("http://127.0.0.1:8090/mcp", "/usr/bin/buddies"),
+            json!({"type": "http", "url": "http://127.0.0.1:8090/mcp",
+                   "headers": {"Authorization": bearer}})
+        );
     }
 
     #[test]
