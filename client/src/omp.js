@@ -30,16 +30,25 @@ function ask(event) {
   });
 }
 
+/**
+ * The session as the hook is to know it. An advisor works in the session of the agent it
+ * advises, and neither sees what the other was given, so it counts as one of its own.
+ */
+function session(ctx) {
+  const id = ctx.sessionManager.getSessionId();
+  return ctx.agent?.kind === "sub" ? `${id}-${ctx.agent.id}` : id;
+}
+
 /** @param {import("@oh-my-pi/pi-coding-agent").ExtensionAPI} pi */
 export default function (pi) {
   // A tool that a script calls answers the script, which may parse it. What there is
-  // to say about it waits here for the next result that the model reads itself.
-  let held = [];
+  // to say about it waits here, by session, for the next result that the model reads itself.
+  const held = new Map();
 
   const about = (event, ctx) =>
     ask({
       hook_event_name: event.type,
-      session_id: ctx.sessionManager.getSessionId(),
+      session_id: session(ctx),
       cwd: ctx.cwd,
       ...(event.type === "tool_result" && {
         tool_name: event.toolName,
@@ -61,13 +70,14 @@ export default function (pi) {
 
   pi.on("tool_result", async (event, ctx) => {
     try {
+      const id = session(ctx);
       const said = TOOLS.has(event.toolName) ? await about(event, ctx) : undefined;
-      if (said) held.push(said);
-      if (event.parentToolCallId || held.length === 0) return;
+      if (said) held.set(id, [...(held.get(id) ?? []), said]);
+      if (event.parentToolCallId || !held.has(id)) return;
       // In the result and not as `additionalContext`, which has the weight of
       // instructions: these are teammates' words.
-      const text = `\n${held.join("\n")}`;
-      held = [];
+      const text = `\n${held.get(id).join("\n")}`;
+      held.delete(id);
       return { content: [...event.content, { type: "text", text }] };
     } catch {}
   });
